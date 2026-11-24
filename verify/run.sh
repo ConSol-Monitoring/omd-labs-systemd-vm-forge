@@ -38,19 +38,19 @@ export SCEN DISTRO SLOT EDGE_UNIT CRON_UNIT SSH_UNIT IMAGE TAG
 # red-baseline runs against images without the omd-ready unit (T004)
 export READY_DEADLINE="${READY_DEADLINE:-360}"
 export OMD_VERIFY_LOCK
+export RESULTS_FILE
 
-# suite concurrency (suite contract: scenario runs are never concurrent) is
-# enforced by a real lock, not just by convention: (re)create the lock file
-# so its mtime marks THIS run's start, then hold it for the whole invocation
-# (2026-11-13 recorded fix, 002 analyze round B2, codex). The BLOCKING flock
-# is the never-concurrent guarantee - a second invocation cannot reach its
-# pre-cleanup while this one runs, so an active run's containers are
-# untouched - and the moment the lock is released (this run ends), every
-# still-running suite container becomes provably stale, so the NEXT run's
-# pre-cleanup owns its cleanup.
-: > "$OMD_VERIFY_LOCK"
-exec 9> "$OMD_VERIFY_LOCK"
+# Parity orchestrates ordinary locked runners; holding the scenario lock here
+# would deadlock its first child. Only children own cleanup and container work.
+if [ "$SCEN" = s9 ]; then
+    exec bash "$VER_DIR/scenarios/s9.sh" "${4:-}"
+fi
+
+# Open without truncation: waiting runners must not alter the active run's
+# cleanup boundary. Refresh the timestamp only after acquiring ownership.
+exec 9>> "$OMD_VERIFY_LOCK"
 flock 9
+touch "$OMD_VERIFY_LOCK"
 
 echo "### runner: scenario=$SCEN distro=$DISTRO tag=$TAG image=$IMAGE runtime=$RUNTIME"
 # pre-cleanup: a CRASHED previous run may have leaked its containers - the

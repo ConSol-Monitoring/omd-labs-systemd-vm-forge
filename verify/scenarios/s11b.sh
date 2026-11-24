@@ -3,8 +3,7 @@
 # candidate publication). The base image's PRODUCT CLAIM: its labs.consol.de
 # repos let an OMD package be installed and yield a WORKING site image. The
 # reproducible variant (build-time install on the base) is exercised here:
-#   FROM <base> + install_omd.sh (stable omd-labs-edition) + vendor
-#   normalization + alias re-assert  =>  derived image
+#   FROM <base> + install_omd.sh (stable omd-labs-edition) => derived image
 # then the derived image boots with SITENAME and reaches site readiness. This
 # proves the base's repos are functional + the base is a valid foundation.
 # (The manual runtime-install path - install in a live container, then
@@ -26,22 +25,19 @@ v_begin "S11b-$SCEN-$DISTRO"
 v_note "derived image (FROM $BASE_IMAGE + stable OMD): $DERIVED"
 
 # build the derived image (no OMD in the base; install stable omd-labs-edition
-# from the base's configured repos + vendor normalization + alias re-assert -
+# from the base's configured repos; the installer owns post-package units -
 # the same steps the OMD Dockerfile stage performs). The derived Dockerfile is
 # written to a temp file (NOT a heredoc inside v_check's eval - that would not
 # parse reliably); v_check then just runs the build against it.
-case "$DISTRO" in
-    rocky)  NORM='rm -f /etc/systemd/system/omd.service /etc/systemd/system/multi-user.target.wants/omd.service && systemctl enable omd-site.service omd-ready.service sshd httpd crond';;
-    debian) NORM='rm -f /etc/systemd/system/omd.service /etc/systemd/system/multi-user.target.wants/omd.service && systemctl enable omd-site.service omd-ready.service ssh apache2 cron';;
-esac
 DFILE=$(mktemp /tmp/s11b-der-XXXXXX.Dockerfile)
 cat > "$DFILE" <<DEREOF
 FROM $BASE_IMAGE
 ADD ./scripts/install_omd.sh /tmp/install_omd.sh
-RUN chmod +x /tmp/install_omd.sh && /tmp/install_omd.sh $DISTRO latest \
-    && $NORM \
-    && test -L /etc/systemd/system/omd.service \
-    && test "\$(readlink -f /etc/systemd/system/omd.service)" = /usr/lib/systemd/system/omd-site.service
+RUN chmod +x /tmp/install_omd.sh && /tmp/install_omd.sh $DISTRO latest
+RUN test -L /etc/systemd/system/omd.service \
+    && test "\$(readlink -f /etc/systemd/system/omd.service)" = /usr/lib/systemd/system/omd-site.service \
+    && test -L /etc/systemd/system/multi-user.target.wants/omd-site.service \
+    && test ! -e /etc/systemd/system/multi-user.target.wants/omd.service
 DEREOF
 v_check "build derived image (base + stable OMD package from the base's repos)" \
     '"$RUNTIME" build --quiet -t '"$DERIVED"' -f '"$DFILE"' . && rm -f '"$DFILE"''

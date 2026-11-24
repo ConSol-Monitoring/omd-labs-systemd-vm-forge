@@ -82,13 +82,7 @@ export IMAGE_NAME=$(IMAGE)
 export SOURCE_BRANCH=$(BRANCH)
 export FLAVOR
 
-# the build stage selected from FLAVOR (hooks/build passes --target):
-# omd -> the final/default stage; base -> the chassis stage
-ifeq ($(FLAVOR),base)
-  BUILD_TARGET=base
-else
-  BUILD_TARGET=omd
-endif
+# hooks/build maps FLAVOR to the Dockerfile target independently.
 
 .PHONY: build start startvol stop echo
 

@@ -305,8 +305,8 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
     # (d-injected) failure between reconciliation and the marker commit
     # (T2b ordering invariant - T017; DEBATE 60 F1 REWORK): TEST-ONLY
     # sub-build that injects `sentinel touch + exit 1` directly BEFORE the
-    # recovery path's single init-complete commit point (the entry comment
-    # anchor "re-enters recovery)" is unique). The variant is chosen so the
+    # recovery path's single init-complete commit point (the stable marker
+    # must match exactly once). The variant is chosen so the
     # recovery RECONCILIATION succeeds and the injected line is the only
     # failure; the check PROVES the sentinel was reached (cp from the
     # stopped container), so "reached the injected line" is asserted, not
@@ -315,7 +315,8 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
     DF="$FIXDIR/Dockerfile-s6d-inj"
     {
         echo "FROM $IMAGE"
-        echo "RUN sed -i '/re-enters recovery)/a mkdir -p /var/log/omd-labs 2>/dev/null; touch /var/log/omd-labs/.d-inj-sentinel 2>/dev/null; exit 1   # TEST-ONLY injected failure before the recovery init-complete commit' /usr/local/bin/omd-labs-entry"
+        echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT_RECOVERY" /usr/local/bin/omd-labs-entry)" -eq 1'
+        echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT_RECOVERY$/a mkdir -p /var/log/omd-labs 2>/dev/null; touch /var/log/omd-labs/.d-inj-sentinel 2>/dev/null; exit 1   # TEST-ONLY injected failure before the recovery init-complete commit' /usr/local/bin/omd-labs-entry"
     } >"$DF"
     $RUNTIME build -f "$DF" -t local/omd-s6d-inj -q . >/dev/null
     cname=omd-s6d-inj
@@ -328,6 +329,8 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
     code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo running)
     v_check "(d-injected) failure at the recovery commit point ? exit 1 (code=$code)" \
         '[ "$code" = "1" ]'
+    v_check "(d-injected) the recovery path ran before the commit injection" \
+        '_lg=$($RUNTIME logs "$cname" 2>/dev/null) || exit 1; case "$_lg" in *"recovering interrupted first creation of ${SITE}"*) ;; *) exit 1;; esac'
     rm -f "$FIXDIR/d-inj-sentinel"
     v_check "(d-injected) the injected line was REACHED (sentinel present, cp from stopped container)" \
         'set +e; '"$RUNTIME"' cp '"$cname"':/var/log/omd-labs/.d-inj-sentinel '"$FIXDIR"'/d-inj-sentinel && [ -e '"$FIXDIR"'/d-inj-sentinel ]'

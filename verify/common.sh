@@ -18,13 +18,14 @@
 #   - SELinux-Enforcing hosts: volume mounts carry :z
 
 VER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-RESULTS_FILE="${RESULTS_FILE:-$VER_DIR/results.md}"
+if [ -z "${RESULTS_FILE:-}" ]; then
+    mkdir -p "$VER_DIR/out"
+    RESULTS_FILE=$(mktemp "$VER_DIR/out/run-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX.md")
+fi
+export RESULTS_FILE
 RUNTIME="${RUNTIME:-podman}"
-# suite concurrency lock (2026-11-13 recorded fix, 002 analyze round B2,
-# codex): run.sh (re)creates this file at every start and holds the lock
-# for the whole invocation; v_precleanup treats a held lock as "a
-# verification run is active" and skips, and a free lock as proof that a
-# leaked suite container's owning run is no longer active (stale).
+# run.sh holds the scenario lock throughout container work and refreshes its
+# timestamp after acquisition; v_precleanup uses that boundary to prove staleness.
 OMD_VERIFY_LOCK="${OMD_VERIFY_LOCK:-/tmp/omd-verify-suite.lock}"
 SELABEL=""
 if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
@@ -107,11 +108,10 @@ v_run() { # v_run <name> <image> <port> [sshhostport] [extra run-args...]
 v_stop() { # v_stop <name> -> prints the stop exit code (0 = clean runtime stop)
     local name=$1 rc
     if [ "$RUNTIME" = "docker" ]; then
-        $RUNTIME stop --stop-timeout 30 "$name" >/dev/null
+        if $RUNTIME stop --stop-timeout 30 "$name" >/dev/null; then rc=0; else rc=$?; fi
     else
-        $RUNTIME stop -t 30 "$name" >/dev/null
+        if $RUNTIME stop -t 30 "$name" >/dev/null; then rc=0; else rc=$?; fi
     fi
-    rc=$?
     echo "$rc"
 }
 
@@ -161,7 +161,7 @@ v_suite_label() {
 #   - only containers carrying the suite marker label (v_suite_label) are
 #     candidates; unlabeled containers (user resources) are NEVER touched;
 #   - a candidate is removed only when PROVABLY STALE: the lock was
-#     (re)created after the container started, so its owner (another run)
+#     timestamp refreshed after the container started, so its owner (another run)
 #     is not active any more - the owner crashed;
 #   - a candidate started after the lock (or in the SAME second - the tie
 #     is resolved to the safe side) belongs to the current run and is
@@ -170,7 +170,7 @@ v_precleanup() {
     local lock_secs line cid cname lab labstart
     lock_secs=$(stat -c %Y "$OMD_VERIFY_LOCK")
     local ps_out
-    ps_out=$($RUNTIME ps --format '{{.ID}}|{{.Names}}|{{.Label "omd-verify.suite"}}|{{.Label "omd-verify.suite-start"}}' 2>/dev/null || true)
+    ps_out=$($RUNTIME ps -a --format '{{.ID}}|{{.Names}}|{{.Label "omd-verify.suite"}}|{{.Label "omd-verify.suite-start"}}' 2>/dev/null || true)
     [ -n "$ps_out" ] || return 0
     while IFS= read -r line; do
         IFS='|' read -r cid cname lab labstart <<< "$line"
@@ -275,7 +275,12 @@ v_http_alive() { # v_http_alive <port> - rc 0 iff something answers TLS
 }
 v_ssh_alive() { # v_ssh_alive <port> - rc 0 iff sshd answers on the port
     local o
-    o=$(ssh -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=4 -p "$1" root@127.0.0.1 true 2>&1 || true)
+    # Temporary containers reuse localhost ports with new host keys. Ignore host
+    # configuration and identities so the probe reaches a predictable auth refusal.
+    o=$(LC_ALL=C ssh -F /dev/null -o UserKnownHostsFile=/dev/null \
+        -o GlobalKnownHostsFile=/dev/null -o IdentityAgent=none \
+        -o PubkeyAuthentication=no -o StrictHostKeyChecking=no \
+        -o BatchMode=yes -o ConnectTimeout=4 -p "$1" root@127.0.0.1 true 2>&1 || true)
     case "$o" in *"Permission denied"*) return 0;; esac
     return 1
 }
@@ -393,7 +398,7 @@ v_wait_ready() {
 }
 
 # ---- result recording (each scenario writes its own uniquely named section) ---
-# v_begin <section>  - open a section; v_check appends; v_end flushes to results.md
+# v_begin <section> - buffer the whole section until v_end appends it atomically.
 v_begin() {
     SECTION="${1}-$(date +%Y%m%dT%H%M%S)-$$"
     SECTION_TMP=$(mktemp)
@@ -403,7 +408,7 @@ v_begin() {
         echo "- when: $(date '+%Y-%m-%d %H:%M:%S')"
         echo "- runtime: $RUNTIME"
         echo ""
-    } >>"$RESULTS_FILE"
+    } >>"$SECTION_TMP"
 }
 
 v_check() { # v_check <description> <command>
@@ -434,8 +439,13 @@ v_end() { # v_end -> overall section result (rc 0 = PASS, 1 = FAIL)
             echo "- **RESULT: FAIL**"
         fi
         echo ""
-    } >>"$RESULTS_FILE"
-    cat "$SECTION_TMP" >>"$RESULTS_FILE"
+    } >>"$SECTION_TMP"
+    # A parity parent holds no scenario lock while its children run. Use a
+    # separate, short write lock so shared results never interleave sections.
+    (
+        flock 8
+        cat "$SECTION_TMP" >>"$RESULTS_FILE"
+    ) 8>>"$RESULTS_FILE.lock"
     cat "$SECTION_TMP"
     rm -f "$SECTION_TMP"
     (( RESULT_OK )) && return 0 || return 1

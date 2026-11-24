@@ -320,8 +320,8 @@ v_teardown omd-s12iv
 # ---------------------------------------------------------------------------
 # (j) failure injection at the CREDENTIAL step of the FRESH tail.
 # TEST-ONLY sub-build (S6 d-injected pattern): sed appends a sentinel +
-# named-cause fatal line + exit 1 AFTER the unique PRE-COMMIT anchor
-# "complete marker, then remove the in-progress marker" (which immediately
+# named-cause fatal line + exit 1 AFTER the exact-one PRE-COMMIT marker
+# OMD_LABS_PRE_COMMIT_FRESH (which immediately
 # precedes touch "$COMPLETE") - the injection lands BETWEEN the credential
 # step and the commit, so: exit 1, entry-fatal present WITHOUT the value,
 # COMPLETE absent, INPROG RETAINED (T027: the rollback retains the
@@ -333,7 +333,8 @@ v_note "--- (j) fresh tail: injected failure at the credential step"
 DFJ="$FIXDIR/Dockerfile-s12-fresh-inj"
 {
     echo "FROM $IMAGE"
-    echo "RUN sed -i '/complete marker, then remove the in-progress marker/a echo \"FATAL: step failed (rc=99): set omdadmin web password\" >&2; { mkdir -p /var/log/omd-labs; echo \"FATAL: step failed (rc=99): set omdadmin web password\" > /var/log/omd-labs/entry-fatal; } 2>/dev/null; touch /var/log/omd-labs/.s12-fresh-inj 2>/dev/null; exit 1   # TEST-ONLY injected failure at the fresh credential step (pre-commit)' /usr/local/bin/omd-labs-entry"
+    echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT_FRESH" /usr/local/bin/omd-labs-entry)" -eq 1'
+    echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT_FRESH$/a echo \"FATAL: step failed (rc=99): set omdadmin web password\" >&2; { mkdir -p /var/log/omd-labs; echo \"FATAL: step failed (rc=99): set omdadmin web password\" > /var/log/omd-labs/entry-fatal; } 2>/dev/null; touch /var/log/omd-labs/.s12-fresh-inj 2>/dev/null; exit 1   # TEST-ONLY injected failure at the fresh credential step (pre-commit)' /usr/local/bin/omd-labs-entry"
 } >"$DFJ"
 $RUNTIME build -f "$DFJ" -t local/omd-s12-fresh-inj -q . >/dev/null
 d5="$FIXDIR/s12inj-fresh"
@@ -349,6 +350,8 @@ done
 code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo running)
 v_check "(j) failure at the fresh credential step ? exit 1 (code=$code)" \
     '[ "$code" = "1" ]'
+v_check "(j) the fresh path ran before the commit injection" \
+    '_lg=$($RUNTIME logs "$cname" 2>/dev/null) || exit 1; case "$_lg" in *"creating site ${SITE} (row 1)"*) ;; *) exit 1;; esac'
 v_fatal "$cname" "FATAL: step failed (rc=99): set omdadmin web password"
 v_check "(j) the injected line was REACHED (sentinel present, cp from stopped container)" \
     'set +e; '"$RUNTIME"' cp '"$cname"':/var/log/omd-labs/.s12-fresh-inj '"$FIXDIR"'/s12-fresh-inj-sentinel && [ -e '"$FIXDIR"'/s12-fresh-inj-sentinel ]'
@@ -374,13 +377,14 @@ v_teardown omd-s12j-retry
 
 # ---------------------------------------------------------------------------
 # (k) failure injection at the CREDENTIAL step of the RECOVERY tail
-# (same pattern; the unique PRE-COMMIT anchor "re-enters recovery)").
+# (same pattern; exact-one OMD_LABS_PRE_COMMIT_RECOVERY marker).
 # ---------------------------------------------------------------------------
 v_note "--- (k) recovery tail: injected failure at the credential step"
 DFK="$FIXDIR/Dockerfile-s12-rec-inj"
 {
     echo "FROM $IMAGE"
-    echo "RUN sed -i '/re-enters recovery)/a echo \"FATAL: step failed (rc=99): set omdadmin web password\" >&2; { mkdir -p /var/log/omd-labs; echo \"FATAL: step failed (rc=99): set omdadmin web password\" > /var/log/omd-labs/entry-fatal; } 2>/dev/null; touch /var/log/omd-labs/.s12-rec-inj 2>/dev/null; exit 1   # TEST-ONLY injected failure at the recovery credential step (pre-commit)' /usr/local/bin/omd-labs-entry"
+    echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT_RECOVERY" /usr/local/bin/omd-labs-entry)" -eq 1'
+    echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT_RECOVERY$/a echo \"FATAL: step failed (rc=99): set omdadmin web password\" >&2; { mkdir -p /var/log/omd-labs; echo \"FATAL: step failed (rc=99): set omdadmin web password\" > /var/log/omd-labs/entry-fatal; } 2>/dev/null; touch /var/log/omd-labs/.s12-rec-inj 2>/dev/null; exit 1   # TEST-ONLY injected failure at the recovery credential step (pre-commit)' /usr/local/bin/omd-labs-entry"
 } >"$DFK"
 $RUNTIME build -f "$DFK" -t local/omd-s12-rec-inj -q . >/dev/null
 # the recovery pre-state: INPROG-only, version link ABSENT (create --reuse
@@ -396,6 +400,8 @@ done
 code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo running)
 v_check "(k) failure at the recovery credential step ? exit 1 (code=$code)" \
     '[ "$code" = "1" ]'
+v_check "(k) the recovery path ran before the commit injection" \
+    '_lg=$($RUNTIME logs "$cname" 2>/dev/null) || exit 1; case "$_lg" in *"recovering interrupted first creation of ${SITE}"*) ;; *) exit 1;; esac'
 v_fatal "$cname" "FATAL: step failed (rc=99): set omdadmin web password"
 v_check "(k) the injected line was REACHED (sentinel present, cp from stopped container)" \
     'set +e; '"$RUNTIME"' cp '"$cname"':/var/log/omd-labs/.s12-rec-inj '"$FIXDIR"'/s12-rec-inj-sentinel && [ -e '"$FIXDIR"'/s12-rec-inj-sentinel ]'
@@ -468,7 +474,7 @@ DFT="$FIXDIR/Dockerfile-s12-tool-fault"
 # [stdout, reliable] + the rc=99 entry-fatal [file, reliable].)
 cat >"$DFT" <<S12DF
 FROM $IMAGE
-RUN V=\$(readlink -f /opt/omd/versions/default) && printf '#!/bin/bash\nprintf s12-toolfault > \$HOME/.s12-toolfault-mark 2>/dev/null\necho s12-tool-fault\nexit 99\n' > "\$V/bin/set_admin_password"
+RUN V=\$(readlink -f /opt/omd/versions/default) && test -x "\$V/bin/set_admin_password" && printf '#!/bin/bash\nprintf s12-toolfault > \$HOME/.s12-toolfault-mark 2>/dev/null\necho s12-tool-fault\nexit 99\n' > "\$V/bin/set_admin_password"
 S12DF
 $RUNTIME build -f "$DFT" -t local/omd-s12-tool-fault -q . >/dev/null
 d7="$FIXDIR/s12-toolfault-l"
@@ -527,7 +533,7 @@ v_note "--- (m) fresh tail: the REAL tool TIMES OUT (45s > the 30s bound)"
 DHT="$FIXDIR/Dockerfile-s12-tool-hang"
 cat >"$DHT" <<S12DF
 FROM $IMAGE
-RUN V=\$(readlink -f /opt/omd/versions/default) && printf '#!/bin/bash\nsleep 45\nexit 130\n' > "\$V/bin/set_admin_password"
+RUN V=\$(readlink -f /opt/omd/versions/default) && test -x "\$V/bin/set_admin_password" && printf '#!/bin/bash\nprintf s12-toolhang > \$HOME/.s12-toolhang-mark\nsleep 45\nexit 130\n' > "\$V/bin/set_admin_password"
 S12DF
 $RUNTIME build -f "$DHT" -t local/omd-s12-tool-hang -q . >/dev/null
 d8="$FIXDIR/s12-toolfault-m"
@@ -543,6 +549,8 @@ done
 code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo running)
 v_check "(m) the real tool timeout -> exit 1 (code=$code)" \
     '[ "$code" = "1" ]'
+v_check "(m) the timed-out tool body was reached (durable volume mark)" \
+    'v_vol_probe '"$d8"' "grep -qx s12-toolhang /w/.s12-toolhang-mark"'
 # entry-fatal carries the fatal() line with a TIMEOUT rc (124 group-TERM or
 # 137 KILL-escalation - the entry treats both identically at :99). FIXED-STRING
 # dual -e patterns (NOT a regex): an ERE with unescaped ( ) would not match the

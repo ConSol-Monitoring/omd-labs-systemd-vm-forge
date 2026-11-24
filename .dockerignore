@@ -1,1 +1,16 @@
-site
+# Local credentials and runtime data; do not send them in build contexts.
+.aws/
+*.private-key.pem
+GitHubApp.txt
+omd-qs-data/
+site/
+
+# Repository, assistant, planning, and raw verification artifacts.
+.git/
+.agents/
+.claude/
+.codex/
+debate/
+openspec/
+tasks/
+verify/out/

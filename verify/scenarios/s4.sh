@@ -27,10 +27,11 @@ own_before=$($RUNTIME exec omd-s4 stat -c '%u %g' /omd/sites/$SITE/etc 2>/dev/nu
 
 for n in 1 2 3 4 5; do
     t0=$(date +%s)
-    v_stop omd-s4 >/dev/null
+    stop_rc=$(v_stop omd-s4)
     stop_elapsed=$(( $(date +%s) - t0 ))
-    code=$(v_exited_code omd-s4)
-    v_check "cycle $n: stop -t 30 clean (130/0, not 137) in ${stop_elapsed}s (code=$code)" \
+    inspect_rc=0
+    code=$(v_exited_code omd-s4 2>/dev/null) || { inspect_rc=$?; code=inspect-failed; }
+    v_check "cycle $n: stop -t 30 clean (130/0, not 137) in ${stop_elapsed}s (code=$code, stop rc=$stop_rc, inspect rc=$inspect_rc)" \
         'set +e; [ '"$stop_elapsed"' -le 30 ] && case '"$code"' in 130|0) ;; *) exit 1;; esac'
     $RUNTIME start omd-s4
     v_check "cycle $n: resumed ready + /$SITE/ 302/200" \

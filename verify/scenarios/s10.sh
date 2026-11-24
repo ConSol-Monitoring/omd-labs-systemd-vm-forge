@@ -13,7 +13,7 @@ set -euo pipefail
 . "$VER_DIR/fixtures.sh"
 
 P=$(v_port s10)                       # 18449
-MF=Makefile.omd-labs-$DISTRO
+MF=Makefile.omd-labs-systemd-vm-$DISTRO
 REPO_ROOT=$(cd "$VER_DIR/.." && pwd)
 # the make startvol volume lives in FIXDIR (root-side wipe/cleanup: after a
 # run the entry chowns the volume top dir to site:omd 0750 and the host

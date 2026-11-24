@@ -39,7 +39,7 @@ v_run omd-s3b "$IMAGE" "$P" "$PA_SSH" -v "$KEYMNT"
 v_check "(a) readiness (gate active + 443)" \
     'set +e; rt=$(v_wait_ready omd-s3b '"$P"' /); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 v_check "(a) SSH login succeeds end-to-end as root (whoami=root)" \
-    "ssh -i /tmp/omd-test-key -o StrictHostKeyChecking=no -o BatchMode=yes -p $PA_SSH root@127.0.0.1 'whoami' | grep -qx root"
+    "LC_ALL=C ssh -F /dev/null -i /tmp/omd-test-key -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=5 -o PreferredAuthentications=publickey -p $PA_SSH root@127.0.0.1 'whoami' | grep -qx root"
 v_check "(a) /root/.ssh = 700 root root (image-owned dir, install -d)" \
     "$RUNTIME exec omd-s3b stat -c '%a %U %G' /root/.ssh | grep -qx '700 root root'"
 v_check "(a) /root/.ssh/authorized_keys = 644 root root (image-owned copy)" \
@@ -103,7 +103,7 @@ v_check "(c) sshd active + listening on 22" \
 # attempt (codex NOTE-71: PreferredAuthentications=none never offered the
 # key and would pass even if the container retained the authorized key)
 ssh_rc=0
-ssh_err=$(ssh -i /tmp/omd-test-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=5 -o PreferredAuthentications=publickey -p "$PC_SSH" root@127.0.0.1 true 2>&1) || ssh_rc=$?
+ssh_err=$(LC_ALL=C ssh -F /dev/null -i /tmp/omd-test-key -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=5 -o PreferredAuthentications=publickey -p "$PC_SSH" root@127.0.0.1 true 2>&1) || ssh_rc=$?
 v_check "(c) no login possible - sshd refuses (port 18456 answers, auth refused; rc=$ssh_rc)" \
     'set +e; [ '"$ssh_rc"' -ne 0 ] && echo "'"$ssh_err"'" | grep -qEi "refused|denied|no more authentication|not allowed" && ! echo "'"$ssh_err"'" | grep -qEi "connection refused|timed out|no route|could not resolve"'
 

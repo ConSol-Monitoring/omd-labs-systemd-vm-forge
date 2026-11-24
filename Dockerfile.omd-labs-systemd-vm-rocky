@@ -133,11 +133,10 @@ COPY scripts/omd-site-stop /usr/local/bin/omd-site-stop
 COPY scripts/omd-labs-forwarder /usr/local/bin/omd-labs-forwarder
 RUN chmod 0755 /usr/local/bin/omd-labs-entry /usr/local/bin/omd-ready-check /usr/local/bin/omd-site-start /usr/local/bin/omd-site-stop /usr/local/bin/omd-labs-forwarder
 
-# the v2 units (omd-site.service, omd-ready.service + README-units.md — the
-# .md is inert in the unit dir). The ready gate's edge unit is distro-
-# specific: @EDGE_UNIT@ is substituted here (units/README-units.md — the
+# the two v2 service units. The ready gate's edge unit is distro-specific:
+# @EDGE_UNIT@ is substituted here (units/README-units.md — the
 # documented T011 choice).
-COPY units/ /usr/lib/systemd/system/
+COPY units/*.service /usr/lib/systemd/system/
 RUN sed -i -e 's/@EDGE_UNIT@/httpd.service/' -e 's/@SSH_UNIT@/sshd.service/' /usr/lib/systemd/system/omd-ready.service
 
 # build-time unit state (research.md D8, superseded 2026-11-13 by
@@ -194,15 +193,3 @@ ARG OMD_VERSION
 # package's own `yum update` + install is the single update pass for this
 # layer (Stage 2 must not alter the OMD image's OMD-layer behavior).
 RUN $HOME/install_omd.sh rocky $OMD_VERSION
-# vendor normalization (post-package): drop the vendor's all-sites omd.service
-# enablement (the /etc alias shadows it at load time; the vendor file stays
-# package-owned), re-assert the chassis alias, and re-assert the edge/cron/sshd
-# enablement the package might have reordered. The OMD package's own
-# httpd/ssl vhost include (zzz_omd.conf, IncludeOptional /omd/apache/*.conf)
-# is left in place — it is the site-vhost hook.
-RUN rm -f /etc/systemd/system/omd.service \
-          /etc/systemd/system/multi-user.target.wants/omd.service \
-    && systemctl enable omd-site.service omd-ready.service sshd httpd crond \
-    && test -L /etc/systemd/system/omd.service \
-    && test "$(readlink -f /etc/systemd/system/omd.service)" \
-         = /usr/lib/systemd/system/omd-site.service

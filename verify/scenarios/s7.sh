@@ -52,25 +52,32 @@ v_teardown omd-s7b
 
 # --- injection sub-builds (c-g): test-only image variants FROM the image under test
 # (never pushed; local tags omd-s7-<case>) ---
-injection_build() { # injection_build <tag> <dockerfile-body-append>
-    # T028: the df assignment MUST be on its own line - a `local` statement
-    # expands every word BEFORE any local takes effect, so a df that
-    # references $tag in the SAME statement is unbound under set -u
-    # (latent: the s7 sub-item had never executed before T028 - aborted
-    # with "tag: unbound variable").
+injection_build() ( # injection_build <tag> <dockerfile-body-append>
     local tag=$1 body=$2
-    local df="$FIXDIR/Dockerfile-$tag"
+    local ctx f expected actual
+    ctx=$(mktemp -d "$FIXDIR/s7ctx-$tag.XXXXXX")
+    trap 'rm -rf -- "$ctx"' EXIT
     {
         echo "FROM $IMAGE"
+        echo 'RUN test -x /usr/local/bin/omd-labs-entry && test -x /usr/local/bin/omd-site-start && test -x /usr/local/bin/omd-ready-check && test -x /usr/local/bin/omd-labs-forwarder && test ! -e /usr/local/bin/omd-ready-check.real'
         echo "$body"
-    } >"$df"
-    # T028 (codex 85 rework): the build context is $FIXDIR so the ADD-based
-    # injections (c/e/g - plain heredoc scripts, zero escape layering) can
-    # reference their fixture files by basename. The earlier RUN-only
-    # bodies are context-independent (no COPY/ADD), so this change is
-    # safe for them.
-    $RUNTIME build -f "$df" -t "local/omd-s7-$tag" "$FIXDIR" >/dev/null
-}
+    } >"$ctx/Dockerfile"
+    # Root .dockerignore does not apply to this separate context. Copy only
+    # the fixture files named by ADD; RUN-only injections need just Dockerfile.
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        cp -- "$FIXDIR/$f" "$ctx/$f"
+    done < <(sed -n 's/^ADD \([^ /]*\) .*/\1/p' <<<"$body")
+
+    expected=$({ printf '%s\n' Dockerfile; sed -n 's/^ADD \([^ /]*\) .*/\1/p' <<<"$body"; } | LC_ALL=C sort -u)
+    actual=$(find "$ctx" -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
+    [ "$actual" = "$expected" ] || {
+        echo "S7 build context for $tag is not minimal: $actual" >&2
+        exit 1
+    }
+
+    $RUNTIME build -f "$ctx/Dockerfile" -t "local/omd-s7-$tag" "$ctx" >/dev/null
+)
 
 # (c) pre-ready site-start failure (injected): omd-site forced to fail
 # codex 85 MAJOR-c: the old wrapper was `echo "exit 1"` - NO SHEBANG, so it
@@ -209,18 +216,33 @@ while (( t < 240 )); do
 done
 dcode=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s7d 2>/dev/null || echo unknown)
 delapsed=$(( $(date +%s) - dstart ))
-# code=2 is the probe's deadline code (the real probe reached it); the
-# >=125 proves the full 120 s gate window elapsed (boot offset + window,
-# not an early fail); the <=145 proves the probe's OWN deadline fired
+# code=2 is the probe's deadline code (the real probe reached it). Measure
+# the gate window from journal timestamps rather than assuming boot overhead.
+# The <=145 proves the probe's OWN deadline fired
 # BEFORE the unit's 150 s backstop. If the mask had NOT taken effect the
 # probe would succeed (no site - base services) and the container would
 # keep running, failing the code/timing asserts.
 v_check "(d) ready-gate deadline (REAL probe, masked edge) ? exit 2 within the 150 s backstop (code=$dcode, elapsed=${delapsed}s)" \
-    'set +e; [ '"$dcode"' = 2 ] && [ '"$delapsed"' -ge 125 ] && [ '"$delapsed"' -le 145 ]'
+    'set +e; [ '"$dcode"' = 2 ] && [ '"$delapsed"' -le 145 ]'
 # the probe's OWN deadline reason (its exact fatal condition string -
 # proof the real probe ran its deadline path)
 v_check "(d) the real probe's deadline reason (log: readiness deadline exceeded)" \
     'v_wait_log omd-s7d "readiness deadline exceeded"'
+# Fatal output can replay journal lines with an outer log timestamp. Select
+# the last timestamp on each matching line to measure the original events.
+dlog=$(mktemp)
+dlog_rc=0
+$RUNTIME logs omd-s7d >"$dlog" 2>&1 || dlog_rc=$?
+dgate_start=$(awk '/systemd\[1\]: Starting omd-ready\.service/ { for (i=1;i<=NF;i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-.*T/) stamp=$i; print stamp; exit }' "$dlog")
+dgate_fatal=$(awk '/omd-ready-check\[[0-9]+\]: READY-FATAL: readiness deadline exceeded \(120s gate window\)/ { for (i=1;i<=NF;i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-.*T/) stamp=$i; print stamp; exit }' "$dlog")
+dgate_elapsed=unavailable
+if [ "$dlog_rc" = 0 ] && [ -n "$dgate_start" ] && [ -n "$dgate_fatal" ] \
+    && dgate_t0=$(date -d "$dgate_start" +%s) && dgate_t1=$(date -d "$dgate_fatal" +%s); then
+    dgate_elapsed=$(( dgate_t1 - dgate_t0 ))
+fi
+v_check "(d) actual gate window >=120 s (start=$dgate_start, fatal=$dgate_fatal, elapsed=${dgate_elapsed}s)" \
+    'case "$dgate_elapsed" in ""|*[!0-9]*) echo "missing or invalid gate timestamps (logs rc=$dlog_rc)"; exit 1;; esac; [ "$dgate_elapsed" -ge 120 ]'
+rm -f "$dlog"
 v_teardown omd-s7d
 
 # (e) forwarder dead at fatal time
@@ -319,7 +341,7 @@ v_teardown omd-s7e
 # <=120 s from container start (N2) with a bounded FATAL pre-init.
 # Verified empirically before codifying (rocky): exit 1 at wall=122 s,
 # entry-fatal "FATAL: step failed (rc=124)".
-injection_build hangpreinit 'RUN sed -i "/^exec \/sbin\/init$/i run_bounded 9999 \"TEST-ONLY injected hang (s7 f1)\" sleep 9999" /usr/local/bin/omd-labs-entry'
+injection_build hangpreinit 'RUN test "$(grep -Fxc "exec /sbin/init" /usr/local/bin/omd-labs-entry)" -eq 1 && sed -i "/^exec \/sbin\/init$/i mkdir -p /var/log/omd-labs; touch /var/log/omd-labs/.s7-f1-reached; run_bounded 9999 \"TEST-ONLY injected hang (s7 f1)\" sleep 9999" /usr/local/bin/omd-labs-entry'
 f1start=$(date +%s)
 v_run omd-s7f1 local/omd-s7-hangpreinit "$P" "" -e SITENAME=hangpre
 t=0
@@ -336,6 +358,8 @@ v_check "(f1) hung pre-init child ? bounded exit 1 <=130 s wall (the 120 s boots
     'set +e; [ '"$f1code"' = 1 ] && [ '"$f1elapsed"' -le 130 ]'
 v_check "(f1) the pre-init budget FATAL is recorded (the bounded child was killed, rc=124/137)" \
     'v_fatal omd-s7f1 "step failed (rc=1"'
+v_check "(f1) the injected pre-init child was reached (durable sentinel)" \
+    'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7f1:/var/log/omd-labs/.s7-f1-reached "$tmp/mark" && test -f "$tmp/mark"; rc=$?; rm -rf "$tmp"; exit $rc'
 # T028: the old check ran `journalctl` via exec - which FAILS on a stopped
 # container, so the non-empty error text made it pass VACUOUSLY (always 0).
 # The real proof that the entry died BEFORE /sbin/init: the container log
@@ -366,7 +390,7 @@ v_teardown omd-s7f1
 # N<=25 s, not the ~115-120 s an early call would log). The whole
 # bootstrap still exits 1 bounded (wall ~122 s, window 100-135 s - NOT
 # the t~190 s a per-child-only cap would allow).
-injection_build hanglate 'RUN sed -i "/^exec \/sbin\/init$/i run_bounded 9999 \"TEST-ONLY s7 f1b budget consumer\" sleep \$(( \$(rem_budget) - 12 ))" /usr/local/bin/omd-labs-entry && sed -i "/^exec \/sbin\/init$/i run_bounded 9999 \"TEST-ONLY injected hang (s7 f1b)\" sleep 9999" /usr/local/bin/omd-labs-entry'
+injection_build hanglate 'RUN test "$(grep -Fxc "exec /sbin/init" /usr/local/bin/omd-labs-entry)" -eq 1 && sed -i "/^exec \/sbin\/init$/i run_bounded 9999 \"TEST-ONLY s7 f1b budget consumer\" sleep \$(( \$(rem_budget) - 12 ))" /usr/local/bin/omd-labs-entry && sed -i "/^exec \/sbin\/init$/i mkdir -p /var/log/omd-labs; touch /var/log/omd-labs/.s7-f1b-reached; run_bounded 9999 \"TEST-ONLY injected hang (s7 f1b)\" sleep 9999" /usr/local/bin/omd-labs-entry'
 f1bstart=$(date +%s)
 v_run omd-s7f1b local/omd-s7-hanglate "$P" "" -e SITENAME=hanglate
 t=0
@@ -393,12 +417,14 @@ v_check "(f1b) the run_bounded cap logged for the late child is the REMAINING bu
     'set +e; l=$($RUNTIME logs omd-s7f1b 2>/dev/null | head -400); [ -n "$l" ] || { echo "no container log captured - cannot prove the cap"; exit 1; }; b=$(echo "$l" | grep -oE "bounded: [0-9]+s" | tail -1 | grep -oE "[0-9]+"); [ -n "$b" ] || { echo "no bounded-cap line in log:"; echo "$l" | grep -iE "step|bounded" | head -5; exit 1; }; [ "$b" -le 25 ] || { echo "cap $b s is NOT the remaining budget (expected ~12 s)"; exit 1; }; echo "logged cap: $b s"'
 v_check "(f1b) the pre-init budget FATAL is recorded (the remaining-budget cap fired)" \
     'v_fatal omd-s7f1b "step failed (rc=1"'
+v_check "(f1b) the late child was reached after the budget consumer (durable sentinel)" \
+    'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7f1b:/var/log/omd-labs/.s7-f1b-reached "$tmp/mark" && test -f "$tmp/mark"; rc=$?; rm -rf "$tmp"; exit $rc'
 v_teardown omd-s7f1b
 
 # f2: stuck dependency job - omd-site forced 'activating' (hangs past its
 # TimeoutStartSec=90s). (T028 latent: the old `echo -e` body was dash-broken
 # on debian - see (d) above; printf fix.)
-injection_build depstuck 'RUN printf "#!/bin/bash\nsleep 9999\n" > /usr/local/bin/omd-site-start && chmod 755 /usr/local/bin/omd-site-start'
+injection_build depstuck 'RUN printf "#!/bin/bash\nmkdir -p /var/log/omd-labs\ntouch /var/log/omd-labs/.s7-f2-reached\nsleep 9999\n" > /usr/local/bin/omd-site-start && chmod 755 /usr/local/bin/omd-site-start'
 f2start=$(date +%s)
 v_run omd-s7f2 local/omd-s7-depstuck "$P" "" -e SITENAME=depstuck
 t=0
@@ -417,6 +443,8 @@ f2elapsed=$(( $(date +%s) - f2start ))
 # the timeout (90 s job + gate run + stop sequence).
 v_check "(f2) stuck dependency job ? fails at TimeoutStartSec, After=-only gate still runs ? exit 1 (code=$f2code, elapsed=${f2elapsed}s)" \
     'set +e; [ '"$f2code"' = 1 ] && [ '"$f2elapsed"' -ge 90 ] && [ '"$f2elapsed"' -le 135 ]'
+v_check "(f2) the stuck dependency body was reached (durable sentinel)" \
+    'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7f2:/var/log/omd-labs/.s7-f2-reached "$tmp/mark" && test -f "$tmp/mark"; rc=$?; rm -rf "$tmp"; exit $rc'
 # the gate's FATAL names the failed dependency unit (the probe inspects the
 # per-unit states - the After=-only path: a failed omd-site unblocks the
 # gate, which then reports it) - from the stopped container's log (bounded
@@ -439,7 +467,7 @@ v_teardown omd-s7f2
 # 3 s and the old loose assertion [ != 0 ] && [ t<=260 ] PASSED it
 # vacuously; the >=150 lower bound now makes the real backstop path
 # mandatory. printf fix, see (d).)
-injection_build probehang 'RUN printf "#!/bin/bash\nsleep 9999\n" > /usr/local/bin/omd-ready-check && chmod 755 /usr/local/bin/omd-ready-check'
+injection_build probehang 'RUN printf "#!/bin/bash\nmkdir -p /var/log/omd-labs\ntouch /var/log/omd-labs/.s7-f3-reached\nsleep 9999\n" > /usr/local/bin/omd-ready-check && chmod 755 /usr/local/bin/omd-ready-check'
 f3start=$(date +%s)
 v_run omd-s7f3 local/omd-s7-probehang "$P" ""
 t=0
@@ -458,11 +486,11 @@ f3elapsed=$(( $(date +%s) - f3start ))
 # (rocky ground truth; a distro divergence is a parity defect - T032).
 v_check "(f3) hung probe ? killed at the 150 s backstop, FailureAction=exit ? exit 255 (code=$f3code, elapsed=${f3elapsed}s)" \
     'set +e; [ '"$f3code"' = 255 ] && [ '"$f3elapsed"' -ge 140 ] && [ '"$f3elapsed"' -le 210 ]'
-# codex 85 NOTE: the DETERMINISTIC evidence that the kill was the unit
-# backstop (not an earlier death) - systemd's own line
-# "omd-ready.service: start operation timed out. Terminating." (EMPIRICAL
-# one-shot: job-start + exactly 150 s; podman logs via the forwarder's
-# journal replay - /tmp/t28-f3-oneshot.log).
+v_check "(f3) the hung probe body was reached (durable sentinel)" \
+    'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7f3:/var/log/omd-labs/.s7-f3-reached "$tmp/mark" && test -f "$tmp/mark"; rc=$?; rm -rf "$tmp"; exit $rc'
+# codex 85 NOTE: the systemd timeout line is delivered through podman logs
+# via the journal forwarder. PID 1 exits immediately after FailureAction=exit,
+# so this final burst can race the log driver; keep the bounded polling check.
 v_check "(f3) systemd evidence: omd-ready killed at the 150 s backstop (start operation timed out)" \
     'v_wait_log omd-s7f3 "omd-ready.service: start operation timed out" 90'
 v_teardown omd-s7f3

@@ -519,8 +519,10 @@ builds the full OMD image:
 ```bash
 podman build -f Dockerfile.omd-labs-systemd-vm-rocky \
   --build-arg OMD_VERSION=master \
-  -t local/omd-labs-systemd-vm-rocky:nightly .
-IMAGE=local/omd-labs-systemd-vm-rocky:nightly
+  -t local/omd-labs-systemd-vm-rocky:my-build .
+podman build -f Dockerfile.omd-labs-systemd-vm-debian \
+  --build-arg OMD_VERSION=master \
+  -t local/omd-labs-systemd-vm-debian:my-build .
 ```
 
 Use the Debian Dockerfile for Debian.
@@ -528,6 +530,25 @@ Use the Debian Dockerfile for Debian.
 stable; a release such as `5.80` selects its versioned stable package.
 Only even minor versions are stable releases; odd minors are reached
 through the nightly track. The image tag itself does not choose a package.
+
+Boot either image with a site to verify the build:
+
+```bash
+IMAGE=local/omd-labs-systemd-vm-rocky:my-build
+NAME=omd-rocky
+podman run --name "$NAME" --privileged --systemd=always -d \
+  -e SITENAME=demo -p 127.0.0.1:18461:443 "$IMAGE"
+podman exec "$NAME" systemctl is-active omd-ready
+podman exec "$NAME" omd status demo
+curl -kI https://127.0.0.1:18461/demo/
+podman exec "$NAME" omd stop demo
+podman stop -t 30 "$NAME"
+podman rm "$NAME"
+```
+
+For Debian, set `IMAGE=local/omd-labs-systemd-vm-debian:my-build` and
+`NAME=omd-debian`; use host port `18462` in place of `18461`. Wait for
+`omd-ready` to become active before checking the site.
 
 To build the base without OMD:
 
@@ -584,31 +605,56 @@ the startup scripts, and both ConSol repository channels with package
 signature verification. The full image adds the OMD package and restores
 the intended unit setup. No monitoring site is baked into either image.
 
+The OMD stage runs the shipped installer for package setup and unit
+normalization. A custom derived image based on the OMD-less image can use the
+same entry point instead of repeating those steps:
+
+```dockerfile
+FROM local/omd-labs-systemd-vm-base-rocky:nightly
+COPY scripts/install_omd.sh /tmp/install_omd.sh
+RUN chmod +x /tmp/install_omd.sh \
+    && /tmp/install_omd.sh rocky latest
+```
+
+For Debian, use the Debian base image and pass `debian` as the installer's
+first argument. Pass `master`, `latest`, or a version such as `5.80` as the
+second argument. The installer sets up the package and unit links at build
+time; do not add a duplicate normalization command.
+
+The shipped `scripts/install_omd.sh` refreshes the selected repository
+definition and key before resolving packages, including when it is used on
+an older base image. On Debian, the refreshed source list keeps the same
+`signed-by` key path as the base image. This is an intentional trust-metadata
+improvement over the older unscoped installer entry; the package channel,
+update, install, and cleanup steps remain in place.
+
 #### Advanced: install OMD into a running base container
 
 A manually created site is not managed by the startup wrapper: **stop it
 with `omd stop <name>` before stopping the container**.
 
-Installing OMD into the base also introduces the package's generic
-all-sites `omd.service`. After installation, remove that enablement and
-reassert the single-site alias and base services, as the final Dockerfile
-stage does. For Rocky, the normalization is:
+The base image ships `scripts/install_omd.sh` at `/root/install_omd.sh`. Run it
+as root to refresh the selected repository and install OMD. For example, on a
+Rocky base container:
 
 ```bash
-# Inside the base container, after installing OMD:
-rm -f /etc/systemd/system/omd.service \
-      /etc/systemd/system/multi-user.target.wants/omd.service
-systemctl enable omd-site.service omd-ready.service sshd httpd crond
+# Inside the running base container:
+/root/install_omd.sh rocky latest
+# Debian: /root/install_omd.sh debian latest
+# Reload the already-running systemd manager after package installation.
 systemctl daemon-reload
+omd create manual
+omd start manual
+omd status manual
 ```
 
-On Debian use `ssh apache2 cron` for the last three units. For manual
-runtime installation, start the base without `SITENAME`, install your
-package (`omd-labs-edition`, `omd-labs-edition-daily`, or a versioned
-`omd-<version>-labs-edition`), normalize the units, then create/start your
-site with `omd`. The startup state still says no selected site, so the
-wrapper unit will not manage this manually created site. For automatic site
-lifecycle, install at image build time and run with `SITENAME` instead.
+`systemctl daemon-reload` is required for a live install because systemd is
+already running. The installer does not run it, so the same script works in
+image builds where no systemd manager is active. The startup state remains
+“no selected site”; the wrapper unit will not manage this manually created
+site. Stop it with `omd stop manual` before stopping or restarting the
+container. For automatic site lifecycle, install at image build time and run
+with `SITENAME` instead.
 
 ### Before systemd: select, create, or restore the site
 
@@ -736,8 +782,8 @@ Branch and pull-request builds check that images build; they do not run
 the runtime verification suite or gate publication on it. Docker Hub
 publication is currently disabled.
 
-Runtime scenarios live in [verify/](verify/), with executed results and
-limitations in [verify/results.md](verify/results.md). The documented
+Runtime scenarios and [runner guidance](verify/README.md) live in [verify/](verify/),
+with executed results and limitations in [verify/results.md](verify/results.md). The documented
 local quickstart, SSH, site tmpfs, and volume reuse have Podman execution
 records; those records do not establish Docker parity or universal
 cross-version migration support.

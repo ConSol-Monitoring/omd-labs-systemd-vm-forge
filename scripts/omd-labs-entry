@@ -398,6 +398,7 @@ create_site() {
 
     # the single init-complete commit point (after create + customization):
     # complete marker, then remove the in-progress marker
+    # OMD_LABS_PRE_COMMIT_FRESH
     touch "$COMPLETE"
     chown "${SITE_NAME}:omd" "$COMPLETE" 2>/dev/null || true
     rm -f "$INPROG"
@@ -755,6 +756,7 @@ recover_interrupted() {
     # the single completion-marker commit (AFTER customization - the ordering
     # invariant: an injected failure between reconciliation and the commit
     # leaves the in-progress marker present, so the next boot re-enters recovery)
+    # OMD_LABS_PRE_COMMIT_RECOVERY
     touch "$COMPLETE"
     chown "${SITE_NAME}:omd" "$COMPLETE" 2>/dev/null || true
     rm -f "$INPROG"
