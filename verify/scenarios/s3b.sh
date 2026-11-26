@@ -7,9 +7,9 @@
 #     port - a fail-fast container needs none);
 # (c) no key -> sshd active + listening on 22, login REFUSED by that sshd
 #     (documented expected state - FR-003: no baked secret).
-# Ports (v_port s3b; a host port may never map to 443 and 22 at once -
-# codex B2; and a port may not be reused while its container still runs -
-# codex B2-round-69: (a) is torn down BEFORE (c) reuses 18455):
+# Ports (v_port s3b; a host port may never map to 443 and 22 at once,
+# and a port may not be reused while its container still runs:
+# (a) is torn down BEFORE (c) reuses 18455):
 #   a: 443=18454 22=18455 -> teardown -> c: 443=18455 22=18456
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"
@@ -18,7 +18,7 @@ P=$(v_port s3b 0)      # 18454: run (a) HTTPS
 PA_SSH=$((P + 1))      # 18455: run (a) SSH
 PC=$((P + 1))          # 18455: run (c) HTTPS (reused AFTER (a)+(b) teardown)
 PC_SSH=$((P + 2))      # 18456: run (c) SSH (negative login test targets
-                       # THIS sshd, not the HTTPS port - codex B2-69)
+                       # THIS sshd, not the HTTPS port)
 
 v_begin "S3b-$SCEN-$DISTRO"
 . "$VER_DIR/fixtures.sh"
@@ -26,7 +26,7 @@ v_begin "S3b-$SCEN-$DISTRO"
 KEYPUB=$(fx_ssh_keypair)
 BADKEY=$(fx_bad_key)
 
-# NOTE (codex-69): SELinux needs a SINGLE comma-separated options field
+# NOTE: SELinux needs a SINGLE comma-separated options field
 # ("ro,z") - ":ro:z" is an invalid bind-mount spec (suite convention s7:
 # ':ro,z'; s2's SELABEL glues its own colon onto the helper, never onto
 # a ':ro' suffix).
@@ -50,7 +50,7 @@ v_check "(a) :ro bind source untouched - owner/mode/mtime+size (before='$src_met
     '[ "'"$src_meta_after"'" = "'"$src_meta_before"'" ]'
 v_check "(a) :ro bind source untouched - sha256 (before=$src_sum_before)" \
     '[ "'"$src_sum_after"'" = "'"$src_sum_before"'" ]'
-# TEARDOWN (a) BEFORE any port reuse (codex B2-69): (c) reuses 18455 for
+# TEARDOWN (a) BEFORE any port reuse: (c) reuses 18455 for
 # its HTTPS port; the port must be free first.
 v_stop omd-s3b >/dev/null || true
 $RUNTIME rm -f omd-s3b >/dev/null 2>&1 || true
@@ -65,7 +65,7 @@ for i in 1 2 3; do
         3) f="$FIXDIR/badkey-commentonly"; printf '# only comments here\n\n# nothing else\n' >"$f"; lbl=commentonly ;;
     esac
     cname="omd-s3b-bad$i"
-    # timer per variant (codex NOTE-69: a shared start would measure
+    # timer per variant (a shared start would measure
     # cumulative runtime and falsely fail later cases)
     bstart=$(date +%s)
     set +e
@@ -100,7 +100,7 @@ v_check "(c) sshd active + listening on 22" \
 # non-zero, so assert BOTH that the port answers AND that ssh failed:
 # offers the ACTUAL fixture key (the one (a) accepted) with IdentitiesOnly:
 # the refusal must be of THIS credential by THIS sshd, not of an anonymous
-# attempt (codex NOTE-71: PreferredAuthentications=none never offered the
+# attempt (PreferredAuthentications=none never offered the
 # key and would pass even if the container retained the authorized key)
 ssh_rc=0
 ssh_err=$(LC_ALL=C ssh -F /dev/null -i /tmp/omd-test-key -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=5 -o PreferredAuthentications=publickey -p "$PC_SSH" root@127.0.0.1 true 2>&1) || ssh_rc=$?

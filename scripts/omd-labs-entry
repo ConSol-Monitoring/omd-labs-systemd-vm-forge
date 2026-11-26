@@ -17,9 +17,9 @@
 #     the whole bootstrap cannot exceed 120 s from the t=0 epoch under any
 #     interleaving);
 #   - applies the effective customization on (re)creation paths only
-#     (T026 hook - D4), with the single init-complete commit point after
+#     (D4), with the single init-complete commit point after
 #     customization succeeded;
-#   - the SSH credential file (D7 - T024 hook);
+#   - the SSH credential file (D7);
 #   - writes /run/omd-labs.env (D9), spawns the orphaned log forwarder (C5),
 #     then exec /sbin/init (FR-001 - init owns the lifetime).
 #
@@ -37,7 +37,7 @@ BOOTSTRAP_BUDGET=120   # D3 layer i / D1 step 8: end-to-end pre-init bound
 SITE_ACTIVE=0
 SITE_NAME=""
 SITE_STATE=""          # created-fresh | persisted | recovered | none
-SITE_CUSTOM_APPLIED=0  # D9: 1 when the T026 customization was applied (row 1/3a)
+SITE_CUSTOM_APPLIED=0  # D9: 1 when the customization was applied (row 1/3a)
 SITE_CUSTOM_SUMMARY="" # D9: the effective-customization summary line (FR-010)
 
 # OMD_ADMIN_PASSWORD: the site web credential (omdadmin) set at creation from the
@@ -64,7 +64,7 @@ rem_budget() {
 # runs the child under `timeout min(cap, remaining budget)` WITH KILL
 # escalation (-k 1: TERM at the deadline, SIGKILL of the child's process
 # group 1 s later) and FILE capture (not a command-substitution pipe).
-# (M2, codex 99) both protections mirror cfg_timeout and were missing here:
+# both protections mirror cfg_timeout and were missing here:
 #   - no -k: a TERM-ignoring child (e.g. an `omd create` subprocess that
 #     traps TERM) outlives the deadline and the `timeout` process itself
 #     (EMPIRICAL, cfg_timeout's empirical note) - the bootstrap would block
@@ -150,9 +150,9 @@ INPROG=""
 COMPLETE=""
 IDENTITY=""
 
-# rollback ledger (T016): the bootstrap's OWN created artifacts - never a
+# rollback ledger: the bootstrap's OWN created artifacts - never a
 # pre-existing/populated mount, never omd rm (UNVERIFIED semantics - T6).
-# (M1, codex 99) per-artifact flags set only after each successful creation -
+# per-artifact flags set only after each successful creation -
 # a rollback deletes only what THIS boot created, never a pre-existing account.
 ROLLBACK_CREATED_GROUP=0
 ROLLBACK_CREATED_USER=0
@@ -169,7 +169,7 @@ rollback() {
         [ -e "$f" ] && rm -f "$f" 2>/dev/null || true
     done
     # remove the account we created - ONLY if we created it (per-artifact
-    # ledger, M1 codex 99). A pre-existing same-name account/group (e.g. a
+    # ledger). A pre-existing same-name account/group (e.g. a
     # base account like apache) is NEVER deleted: the create-path collision
     # pre-check now refuses such names before any mutation, so these flags
     # are set only when this boot made the account.
@@ -183,12 +183,12 @@ rollback() {
 
 }
 
-# ---- (T015) the site path: validate the name (C6, FR-007) --------------------
+# ---- the site path: validate the name (C6, FR-007) --------------------
 site_resolve() {
     # the OMD rule (omd.py:3096 - EMPIRICAL): 1-16 chars, letter/underscore
     # first, then letters/digits/underscore. The pre-check is the fast path;
     # `omd create` remains the final arbiter.
-    # (M4, codex 99) match the ENTIRE scalar with Bash's anchored regex, NOT a
+    # match the ENTIRE scalar with Bash's anchored regex, NOT a
     # line-oriented `echo | grep`: the old form matched the (valid) first line
     # of a multiline value like "good\nbad/name" and accepted the whole string
     # (grep is line-oriented; Bash =~ is whole-string, so $ = end-of-string and
@@ -201,7 +201,7 @@ site_resolve() {
     echo "omd-labs-entry: SITE_ACTIVE=1 SITE_NAME=${SITE_NAME} (validated)"
 }
 
-# ---- (T016) the D6 mount state machine ----------------------------------------
+# ---- the D6 mount state machine ----------------------------------------
 site_mount() {
     # row 4 - not writable => exit 1 naming the location (FR-009)
     if [ ! -d "$SITE_DIR" ]; then
@@ -220,7 +220,7 @@ site_mount() {
 
     if [ -f "$COMPLETE" ]; then
         # row 2 - persisted: resume. Never reset, never re-create, never
-        # re-customize. (F2, codex 61: the stale in-progress marker is
+        # re-customize. (the stale in-progress marker is
         # removed ONLY after validation passed - restore_registration's
         # occupied-uid/gid fatals AND the settings validation below must
         # not have mutated the volume.)
@@ -246,7 +246,7 @@ site_mount() {
     fi
 
     if [ -f "$INPROG" ]; then
-        # row 3a - interrupted first creation: T017 recovery
+        # row 3a - interrupted first creation: recovery
         SITE_STATE=recovering
         recover_interrupted
         return 0
@@ -269,7 +269,7 @@ site_mount() {
 # --reuse only needs the version symlink absent + the user_verify invariants)
 create_site() {
     echo "omd-labs-entry: creating site ${SITE_NAME} (row 1)"
-    # (T026, codex 75 B3) the effective settings are parsed+validated BEFORE
+    # the effective settings are parsed+validated BEFORE
     # the FIRST mutation (the touch "$INPROG" below): an invalid settings
     # line must fail the start with NOTHING written - the resume/
     # recovery paths do exactly this (settings-first), and the fresh path
@@ -282,7 +282,7 @@ create_site() {
     # context; the input is static for the boot unless the operator swaps
     # the bind mount mid-boot, which is out of contract).
     site_effective_settings
-    # (M1, codex 99) collision pre-check BEFORE any mutation: if a user OR a
+    # collision pre-check BEFORE any mutation: if a user OR a
     # group named SITE_NAME already exists, `groupadd`/`useradd` below would
     # fail mid-way and the EXIT-trap rollback would then try to delete the
     # PRE-EXISTING account (it cannot tell ours from a base account such as
@@ -299,7 +299,7 @@ create_site() {
     # Rollback only from here on: a collision fatal above created nothing.
     trap 'rc=$?; [ "$rc" -ne 0 ] && rollback; exit "$rc"' EXIT
     # (i) deterministic identity allocation. Per-artifact rollback ledger
-    # (M1, codex 99): each flag is set ONLY after its own creation succeeds,
+    # Each flag is set ONLY after its own creation succeeds,
     # so a rollback never claims to have created - and never deletes - an
     # artifact that pre-existed or was not created.
     local ident uid gid
@@ -333,7 +333,7 @@ create_site() {
     # apache" step is a harmless no-op warning pre-init)
     run_bounded 90 "omd create --reuse ${SITE_NAME}" omd create --reuse "${SITE_NAME}"
 
-    # (T026) customization - the site IS being created (D4 scope)
+    # customization - the site IS being created (D4 scope)
     site_customize
 
     # (web-admin-credential) the site web credential from the run environment.
@@ -360,7 +360,7 @@ create_site() {
     SITE_STATE=created-fresh
 }
 
-# (T026, codex 75 B1/B4) identity validation - the SINGLE gate every path
+# identity validation - the SINGLE gate every path
 # must pass BEFORE any write/mutation (the F2 no-mutation guarantee).
 # The volume-recorded identity is data: a
 # malformed/corrupt/malicious file must fail the start, never poison the
@@ -379,7 +379,7 @@ validate_identity() { # validate_identity <uid> <gid>
         fatal "FATAL: malformed recorded identity (gid='${gid}') for site ${SITE_NAME} - the value must be a non-empty integer. No mutation. Remedy: restore .omd-labs-site-identity from a backup."
         ;;
     esac
-    # (M5, codex 99) range-check WITHOUT fixed-width arithmetic: the old
+    # range-check WITHOUT fixed-width arithmetic: the old
     # `$((10#$uid))` silently wrapped an oversized digit string (bash uses
     # unsigned 64-bit; 18446744073709552616 wraps to 1000 and passed), so an
     # oversized value was "validated" and the original string was later written
@@ -396,7 +396,7 @@ validate_identity() { # validate_identity <uid> <gid>
     return 0
 }
 
-# (M3, codex 99) cross-version migration - the supported recreate-as-upgrade
+# cross-version migration - the supported recreate-as-upgrade
 # workflow (spec: "recreating the container with the new image on the same
 # persisted volume is the supported upgrade path"). A site whose version link
 # resolves to a version ABSENT from the new image is in OMD's "needs to be
@@ -434,7 +434,7 @@ migrate_site_version() { # migrate_site_version - no-op unless the version is fo
 # the D6 row-2 registration restore (C8): the site account is absent in the
 # fresh image - restore it from the recorded identity, then omd enable.
 restore_registration() {
-    # (T026, codex 75 B2) an EXISTING same-name account is NOT trusted
+    # an EXISTING same-name account is NOT trusted
     # blindly: its UID / primary GID / home must MATCH the volume identity
     # (the recorded file). A mismatch
     # is a fatal, no mutation - the alternative (proceeding into chown/
@@ -458,7 +458,7 @@ restore_registration() {
     uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
     gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
     echo "omd-labs-entry: restoring registration from recorded identity (uid=${uid} gid=${gid})"
-    # (T026, codex 75 B1) the recorded values are DATA - validate
+    # the recorded values are DATA - validate
     # their syntax FIRST (a malformed value must not reach the account
     # tools or the identity-file write below)
     validate_identity "$uid" "$gid"
@@ -470,7 +470,7 @@ restore_registration() {
     if id -u "$uid" >/dev/null 2>&1; then
         fatal "FATAL: uid ${uid} already exists (account '${SITE_NAME}' missing but numerics taken) - manual identity fix required; no mutation"
     fi
-    # F2 (codex 61): the useradd group must EXIST BY NAME - a numeric
+    # The useradd group must EXIST BY NAME - a numeric
     # recorded gid can carry a FOREIGN group name (or be absent).
     # The foreign-name check is VALIDATION (fatal) and must run BEFORE any
     # write (even the identity file) so a fail-fast leaves the volume
@@ -480,7 +480,7 @@ restore_registration() {
         gname=$(getent group "$gid" | cut -d: -f1)
         [ "$gname" = "$SITE_NAME" ] || fatal "FATAL: gid ${gid} belongs to group '${gname}', not site '${SITE_NAME}' - refusing to bind the site account to a foreign group (no mutation). Remedy: free the gid or fix the recorded identity."
     fi
-    # (T026, codex 75 B1) the INVERSE collision: a group NAMED after the
+    # the INVERSE collision: a group NAMED after the
     # site already exists at a DIFFERENT gid, while the requested gid is
     # free. useradd -g <name> binds the account to the EXISTING group's
     # gid (a silent identity change), and a naive `groupadd -g <gid>
@@ -513,7 +513,7 @@ restore_registration() {
     if ! grep -q "uid=${SITE_NAME}," /etc/fstab 2>/dev/null; then
         echo "tmpfs  /opt/omd/sites/${SITE_NAME}/tmp tmpfs noauto,user,mode=755,uid=${SITE_NAME},gid=${SITE_NAME} 0 0" >> /etc/fstab
     fi
-    # (M3, codex 99) cross-version migration: a site whose version link
+    # cross-version migration: a site whose version link
     # targets a version absent from this image cannot be enabled as-is -
     # migrate it with OMD's own flow BEFORE omd enable (site.conf, data and
     # credentials are preserved by the update's merge; no-op when the version
@@ -523,7 +523,7 @@ restore_registration() {
     echo "omd-labs-entry: registration restored for ${SITE_NAME} (uid=${uid} gid=${gid})"
 }
 
-# ---- (T017) D6 row 3a: interrupted-creation recovery -------------------------
+# ---- D6 row 3a: interrupted-creation recovery -------------------------
 recover_interrupted() {
     echo "omd-labs-entry: recovering interrupted first creation of ${SITE_NAME} (in-progress marker present)"
     # never destroy data (FR-009). Re-run the row-1 steps idempotently with
@@ -537,7 +537,7 @@ recover_interrupted() {
     gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
     # (i) the account - idempotent
     if id "${SITE_NAME}" >/dev/null 2>&1; then
-        # (T026, codex 75 B2) an existing same-name account must MATCH the
+        # an existing same-name account must MATCH the
         # volume identity (uid/primary gid/home) - a mismatch is a fatal,
         # no mutation (the recovery would otherwise chown the volume to a
         # foreign account's numerics)
@@ -549,14 +549,14 @@ recover_interrupted() {
         [ "$rmatch" = 1 ] || fatal "FATAL: recovery: existing account ${SITE_NAME} does not match the volume identity (uid=${uid} gid=${gid} home=${SITE_DIR}) - refusing (no mutation). Remedy: userdel the account or restore the original volume."
         echo "omd-labs-entry: recovery: account present and matches the volume identity"
     else
-        # (T026, codex 75 B1) the identity is DATA - validate syntax before
+        # the identity is DATA - validate syntax before
         # the account tools (a malformed/empty value must fatal here, not
         # be rejected later by shadow-utils after the identity write)
         validate_identity "$uid" "$gid"
         if id -u "$uid" >/dev/null 2>&1; then
             fatal "FATAL: recovery: uid ${uid} is occupied by a different account - the interrupted creation is irreconcilable. No mutation. Remedy: free the uid (userdel the conflicting account) or restore the original volume."
         fi
-        # F2 (codex 61): the group must EXIST BY NAME for useradd - a numeric
+        # The group must EXIST BY NAME for useradd - a numeric
         # gid can carry a foreign name (or be absent). Create with the site
         # name at the numeric gid; refuse a foreign group (no mutation).
         if getent group "$gid" >/dev/null 2>&1; then
@@ -564,7 +564,7 @@ recover_interrupted() {
             rgname=$(getent group "$gid" | cut -d: -f1)
             [ "$rgname" = "$SITE_NAME" ] || fatal "FATAL: recovery: gid ${gid} belongs to group '${rgname}', not site '${SITE_NAME}' - irreconcilable (no mutation). Remedy: free the gid or fix the recorded identity."
         else
-            # (T026, codex 75 B1) inverse collision: a group NAMED after the
+            # inverse collision: a group NAMED after the
             # site exists at a DIFFERENT gid -> useradd would bind to that
             # group's gid (silent identity change); refuse (no mutation -
             # the identity write below has not happened yet)
@@ -624,7 +624,7 @@ recover_interrupted() {
     SITE_STATE=recovered
 }
 
-# ---- (T026) the effective customization (D4, FR-010..FR-012) ----------------
+# ---- the effective customization (D4, FR-010..FR-012) ----------------
 # Channels: (a) the mounted file /etc/omd-labs/site-settings.conf
 # (key=value, # comments) and (b) OMDCFG_<KEY> env vars; ENV WINS per key.
 # Scope: applied ONLY on the (re)creation paths (row 1 create / row 3a
@@ -672,7 +672,7 @@ EFF_SETTINGS=""
 site_effective_settings() {
     local conf=/etc/omd-labs/site-settings.conf line k v
     EFF_SETTINGS=""
-    EFF_SETTINGS_PARSED=1   # (T026, codex 75 B3): consumed by site_customize_apply
+    EFF_SETTINGS_PARSED=1   # consumed by site_customize_apply
     # (a) the mounted file (optional - env-only customization is valid)
     if [ -f "$conf" ]; then
         while IFS= read -r line || [ -n "$line" ]; do
@@ -682,14 +682,14 @@ site_effective_settings() {
             k=${line%%=*}
             v=${line#*=}
             [ "$k" != "$line" ] || fatal "FATAL: invalid line in ${conf}: '${line}' (expected key=value)" "FATAL: no site was started; fix the settings file and re-run."
-            # (T026, codex 75 B3) STRICT parse: an EMPTY key (a "=value"
+            # STRICT parse: an EMPTY key (a "=value"
             # line) or a tab/newline inside the value cannot survive the
             # tab/newline serialization below - they would be silently
             # dropped or truncated. Refuse (fail-fast, pre-mutation on
             # every path that reads inputs).
             [ -n "$k" ] || fatal "FATAL: empty key in ${conf}: '${line}' (expected key=value)" "FATAL: no site was started; fix the settings file and re-run."
             case "$v" in *$'\t'*|*$'\n'*) fatal "FATAL: the value of key '${k}' in ${conf} contains a tab or newline (not supported)" "FATAL: no site was started; fix the settings file and re-run.";; esac
-            # (T026, codex 77 NOTE) the KEY must also be clean: a tab
+            # the KEY must also be clean: a tab
             # inside the key would be REINTERPRETED by the tab-delimited
             # serialization below as a key/value separator, silently
             # changing the requested key/value. Env keys cannot carry
@@ -707,7 +707,7 @@ site_effective_settings() {
     for e in ${!OMDCFG_*}; do
         key=${e#OMDCFG_}
         [ -n "$key" ] || fatal "FATAL: invalid customization env var '${e}' - the key is empty (use OMDCFG_<KEY>=<value>)" "FATAL: nothing was started (pre-init, FR-011)."
-        # (T026, codex 75 B3) an EMPTY KEY via env (OMDCFG_=value) and a
+        # an EMPTY KEY via env (OMDCFG_=value) and a
         # control-character value are refused the same way as from the file
         # (env names cannot be empty - the prefix check above - but the
         # VALUE can carry a tab via `env` tooling; the serialization is
@@ -757,7 +757,7 @@ cfg_timeout() { # cfg_timeout <deadline-s> <cmd...>
 # the set-then-show application loop (dependency-aware, FR-010/FR-011).
 # Fatal on the FIRST bad key/value (nothing has started - FR-011).
 # Sets SITE_CUSTOM_APPLIED/SITE_CUSTOM_SUMMARY on success.
-# (T026, codex 75 B3) the apply reuses the PRE-MUTATION parse when the
+# the apply reuses the PRE-MUTATION parse when the
 # caller already ran site_effective_settings before its first write
 # (EFF_SETTINGS_PARSED=1): the input is static for the boot, and a
 # re-parse after mutation could observe a swapped bind mount and fatal
@@ -788,7 +788,7 @@ site_customize_apply() {
     # stored value). Passes <= n+1; a pass with no progress breaks the
     # loop (cyclic deps) and the remainder is applied in the EFFECTIVE
     # SETTINGS order (EFF_SETTINGS is sorted by key - deterministic, NOT
-    # the original input/file order; codex 75 N3).
+    # the original input/file order).
     local -a ordered=()
     local n=${#keys[@]} p idx k d deps ok progressed
     for p in $(seq 0 "$n"); do
@@ -828,9 +828,9 @@ site_customize_apply() {
     # apply in dependency-aware order: set + mandatory show verification
     # (a failing hook set is SILENT - rc 0, value not stored)
     local applied="" val shown out rc
-    # (T026, codex 75 B4 + codex 77 BLOCKER) every omd config subprocess
+    # every omd config subprocess
     # runs under its OWN re-computed share of the REMAINING bootstrap
-    # budget (codex 77: the pre-fix code used the SAME cbt for set AND
+    # budget (the pre-fix code used the SAME cbt for set AND
     # show - if set consumed most of the remaining budget, show still
     # received the original allowance and the bootstrap could exceed the
     # 120 s bound; and a TERM-ignoring subprocess had no KILL escalation):
@@ -840,7 +840,7 @@ site_customize_apply() {
     #   show -> min(rem_budget, 30)   (show is a read; re-computed AFTER
     #    the set has consumed its share, so set + show can never sum to
     #    more than the budget the set started with)
-    # The SHOW must EXIT SUCCESSFULLY (codex 77: a failed show used to be
+    # The SHOW must EXIT SUCCESSFULLY (a failed show used to be
     # ignored via `|| true`) and produce NON-EMPTY output before the
     # equality check (a failed show with an empty requested value could
     # otherwise pass the comparison vacuously).
@@ -878,7 +878,7 @@ site_customize() {
     site_customize_apply
 }
 
-# ---- T024: the SSH credential file (D7) ------------------------------------
+# ---- the SSH credential file (D7) ------------------------------------
 # The documented mount form: -v <key.pub>:/root/.ssh/omd_ssh_keys:ro (the ONLY
 # documented path - the authorized_keys:ro form is unsupported: its mount point
 # IS the copy destination, where a :ro bind cannot be chmodded/overwritten).
@@ -995,18 +995,18 @@ if [ -n "${SITENAME:-}" ]; then
     # CRITICAL: the site path + validation use SITE_NAME (the RESOLVED value);
     # it must be taken from the runtime SITENAME before site_resolve validates
     SITE_NAME="${SITENAME}"
-    site_resolve      # T015: validation + SITE_ACTIVE=1
+    site_resolve      # validation + SITE_ACTIVE=1
     # the site path (MUST follow the resolution - the path depends on the name)
     SITE_DIR="/omd/sites/${SITE_NAME}"
     INPROG="${SITE_DIR}/.omd-labs-init-inprogress"
     COMPLETE="${SITE_DIR}/.omd-labs-init-complete"
     IDENTITY="${SITE_DIR}/.omd-labs-site-identity"
-    site_mount        # T016/T017: the D6 state machine
+    site_mount        # the D6 state machine
 fi
 # no-site path (row 5): the mount is left untouched (no account, no markers,
 # no writes - FR-006)
 
-site_ssh              # D7 - T024
+site_ssh              # D7
 
 # /run/omd-labs.env (D9) - systemd EnvironmentFile syntax: NAME="value"
 write_env() { # write_env <SITE_ACTIVE> <SITE_NAME> <SITE_CUSTOM_APPLIED> [summary...]
@@ -1026,7 +1026,7 @@ write_env() { # write_env <SITE_ACTIVE> <SITE_NAME> <SITE_CUSTOM_APPLIED> [summa
     chmod 0644 /run/omd-labs.env
 }
 if [ "$SITE_ACTIVE" = "1" ]; then
-    # T026: SITE_CUSTOM_APPLIED + the summary are set by site_customize()
+    # SITE_CUSTOM_APPLIED + the summary are set by site_customize()
     # (row 1/3a) and default to 0/empty (rows 2/3b/3c and no-site)
     write_env "1" "$SITE_NAME" "$SITE_CUSTOM_APPLIED" "${SITE_CUSTOM_SUMMARY:-site ${SITE_NAME} (${SITE_STATE:-unknown})}"
 else

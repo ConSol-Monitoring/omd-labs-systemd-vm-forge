@@ -10,7 +10,7 @@
 #          package layer. This is the default/final stage (`docker build`
 #          with no --target); `--target base` exports the chassis.
 #
-# Stage 2 rationale (debate/2026-11-14-stage12-review-design/99-consensus.md):
+# Stage 2 rationale:
 # - decision: the base image IS the foundation — the OMD image is the base
 #   stage + the OMD layer, so the chassis can never drift between the two.
 # - EMPIRICAL (2026-11-14 no-OMD probe): without OMD the chassis needs the

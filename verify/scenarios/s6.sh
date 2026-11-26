@@ -14,14 +14,14 @@ v_begin "S6-$SCEN-$DISTRO-$SUBITEM"
 
 if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "a" ] || [ "$SUBITEM" = "b" ]; then
     # fresh EMPTY site volumes for the a/b/c fail-fast runs (podman
-    # requires the mount SOURCE to exist). T027: (1) the dirs were never
+    # requires the mount SOURCE to exist). (1) the dirs were never
     # created here, so a/b aborted with podman rc 125 (statfs) on any
     # run; (2) a REUSED dir is not safe either - the containers run with
     # a :z label, so after a run the host dir is container-labeled and
     # carries site-owned subdirs (a uid absent on the host: the site IS
     # created before the customization fatal), and host-root rm -rf is
     # then DENIED (SELinux). Suite convention: a FRESH dir per run
-    # (mktemp -d). T027 (codex 81 NOTE 3): the fresh dirs are swept at
+    # (mktemp -d). the fresh dirs are swept at
     # teardown via a root container (best-effort - a probe failure must
     # not mask a real failure; nothing here ever `set -e`-aborts the
     # sub-item).
@@ -71,7 +71,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "a" ] || [ "$SUBITEM" = "b" ]; then
     # Preserve provenance so a retry reapplies the corrected settings.
     v_check "(b) failed first creation retained its in-progress provenance (root probe)" \
         'v_vol_ls '"$d6b"' .omd-labs-init-inprogress .omd-labs-site-identity'
-    # (b) RETRY with corrected input (T027 acceptance: "a retry with
+    # (b) RETRY with corrected input (acceptance: "a retry with
     # corrected input succeeds"): it must RECOVER and the CORRECTED value
     # must actually be stored.
     v_run omd-s6b-re "$IMAGE" "$P" "" -e SITENAME=badval -e OMDCFG_MOD_GEARMAN=on \
@@ -107,7 +107,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "a" ] || [ "$SUBITEM" = "b" ]; then
     v_check "(a) retry stored MOD_GEARMAN = on (the corrected value)" \
         "$RUNTIME exec omd-s6a-re runuser -u badcfg -- omd config show MOD_GEARMAN | grep -qx on"
     v_teardown omd-s6a-re
-    # (c) multi-setting PARTIAL-APPLICATION failure (codex 81: "with
+    # (c) multi-setting PARTIAL-APPLICATION failure ("with
     # multiple settings, earlier valid settings can have applied before
     # the later failure"). Run 1 applies TWO effective keys: MOD_GEARMAN
     # (valid - an enumerated on/off choice, stored) and GEARMAND=bogus
@@ -160,7 +160,7 @@ fi
 
 if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
     # (d) interrupted-creation recovery matrix (T2b - D6 row 3a)
-    # DEBATE 60 F1/F3 REWORK: the fixtures carry the in-progress marker
+    # the fixtures carry the in-progress marker
     # LAST + the recorded identity + REAL (per-site golden) trees for the
     # variants that reach an omd call; the per-variant EXPECTED outcome is
     # encoded below (no blanket "any exit 1 acceptable"); the
@@ -172,7 +172,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
     # combined into one hash - catches file changes AND ownership/mode
     # changes (the old check labeled "no mutation" enforced neither)
     vol_snap() { # vol_snap <dir> -> single hash
-        # DEBATE 61 N3: include the MOUNT ROOT metadata (stat /w - the old
+        # include the MOUNT ROOT metadata (stat /w - the old
         # -mindepth 1 let a top-dir chown/chmod escape) AND symlink targets
         # (stat %F/%n prints the link path, not the target - a retarget can
         # escape too)
@@ -192,7 +192,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
     for variant in account-plus-tree version-link tree-only account-only apache-conf fstab; do
         d=$(fx_d6_interrupted "$SITE" "$variant")
         cname="omd-s6d-$variant"
-        # precondition (debate 60 F1): the fixture GENUINELY carries the
+        # precondition: the fixture GENUINELY carries the
         # in-progress marker before the run (the old fixtures lost it)
         v_check "(d/$variant) fixture precondition: in-progress marker present pre-run" \
             'v_vol_probe "$d" "test -e /w/.omd-labs-init-inprogress"'
@@ -231,7 +231,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
         v_note "(d/$variant) outcome: expect=$expect ready=$ready code=$code"
         v_teardown "$cname"
     done
-    # uid-gid-occupied: irreconcilable BY CONSTRUCTION (debate 60 F3) - the
+    # uid-gid-occupied: irreconcilable BY CONSTRUCTION - the
     # TEST-ONLY sub-image holds a GENUINELY occupying account (uid 1234,
     # group occgrp) and the volume carries the recorded identity
     # 1234/1234 -> the recovery's account step (i) must fatal BEFORE any
@@ -258,7 +258,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
     v_teardown "$cname"
 
     # (d-injected) failure between reconciliation and the marker commit
-    # (T2b ordering invariant - T017; DEBATE 60 F1 REWORK): TEST-ONLY
+    # (ordering invariant): TEST-ONLY
     # sub-build that injects `sentinel touch + exit 1` directly BEFORE the
     # recovery path's single init-complete commit point (the stable marker
     # must match exactly once). The variant is chosen so the
@@ -320,9 +320,9 @@ fi
 
 if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
     # (g) identity fixtures (round-2 B2)
-    # no-mutation snapshot (content sha256 AND metadata - debate 60 F3)
+    # no-mutation snapshot (content sha256 AND metadata)
     g_snap() { # g_snap <dir> -> single hash
-        # DEBATE 61 N3: same tightening as vol_snap (root metadata + link
+        # same tightening as vol_snap (root metadata + link
         # targets)
         v_vol_probe "$1" '{ stat -c "%u:%g:%a:%F" /w; find /w -mindepth 1 -exec stat -c "%u:%g:%a:%F:%n" {} + 2>/dev/null; find /w -type l -exec sh -c "for f; do printf \"%s -> %s\n\" \"\$f\" \"\$(readlink \"\$f\")\"; done" _ {} + 2>/dev/null; find /w -type f -exec sha256sum {} + 2>/dev/null; } | sort' \
             | sha256sum | cut -d' ' -f1
@@ -339,7 +339,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
     v_teardown "$cname"
 
     # g3: recorded identity HONORED. REAL tree (same reason as g2).
-    # (debate 60 F5: the old check left an UNBALANCED quote in the splice
+    # (the old check left an UNBALANCED quote in the splice
     # and a pattern that could not match `id`'s output - two plain greps
     # on uid=<N>( and gid=<N>( instead)
     d=$(fx_identity_recorded recid "$FIX_UID" "$FIX_GID")
@@ -353,7 +353,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         '"$RUNTIME" exec '"$cname"' id recid | grep -qE "gid='"$FIX_GID"'\\("'
     v_teardown "$cname"
 
-    # g4 (T026 N1, codex 61): uid/gid OCCUPIED by a different account on the
+    # g4: uid/gid OCCUPIED by a different account on the
     # resume path (recorded identity) ? ALL validation (uid occupied, then
     # group name) precedes ANY write - the entry's restore_registration
     # writes .omd-labs-site-identity only after validation, so a fail-fast
@@ -380,7 +380,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
     v_teardown "$cname"
 
-    # g6 (T026 N1, codex 61): STALE in-progress marker on a persisted
+    # g6: STALE in-progress marker on a persisted
     # volume (completed + marker present, identity lost) ? clean resume:
     # the stale marker is removed ONLY after validation passed (ground
     # truth: /tmp/t026-f2.sh F3a). The success-case half; the collision
@@ -403,7 +403,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         'v_vol_probe "$d" "grep -qx \"uid='"$FIX_UID"' gid='"$FIX_GID"'\" /w/.omd-labs-site-identity"'
     v_teardown "$cname"
 
-    # g7 (T026, codex 75 B1): MALFORMED recorded identity (uid=abc) ? the
+    # g7: MALFORMED recorded identity (uid=abc) ? the
     # entry must fatal BEFORE any write - the restore path re-writes the
     # identity file, so a no-mutation snapshot is the contract. The
     # malformed value must NOT reach the account tools (useradd -u abc).
@@ -438,7 +438,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
     v_teardown "$cname"
 
-    # g9 (T026, codex 75 N1): PURE GID-only foreign collision on the resume
+    # g9: PURE GID-only foreign collision on the resume
     # path - the requested gid is taken by a FOREIGN group NAME while the
     # uid is FREE (no occupying account, no site-named group). The
     # group-name fatal must fire and leave the volume byte-identical.
@@ -465,7 +465,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
     v_teardown "$cname"
 
-    # g10 (T026, codex 75 N1): INVERSE collision on the resume path - a
+    # g10: INVERSE collision on the resume path - a
     # group NAMED after the site exists at a DIFFERENT gid while the
     # requested gid is FREE. useradd -g would bind to the existing
     # group's gid (silent identity change); the entry must refuse BEFORE

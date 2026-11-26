@@ -4,7 +4,7 @@
 # local/omd-labs-systemd-vm-debian:<TAG> (distro names swapped: apache2, cron) and asserts
 # identical outcomes: same banners, same exit codes, same listener/port
 # behavior, same UI path, same stop semantics - any divergence is a defect.
-# This is the amd64 arm of SC-008 (T032); arm64 is the T3 gate (T035).
+# This is the amd64 arm of SC-008; arm64 is the T3 gate.
 #
 # The scenarios run strictly SEQUENTIALLY (suite contract: scenario runs are
 # never concurrent). Heavy battery scenarios (s6/s7) make the full parity run
@@ -35,5 +35,5 @@ for sc in $S9_SCENARIOS; do
         'set +e; [ '"$rc_rocky"' -eq 0 ] && [ '"$rc_debian"' -eq 0 ]'
 done
 
-v_note "parity evidence sections: S1-S8 x {rocky,debian} in the run results; arm64 arm = T035"
+v_note "parity evidence sections: S1-S8 x {rocky,debian} in the run results; arm64 is not covered here"
 v_end

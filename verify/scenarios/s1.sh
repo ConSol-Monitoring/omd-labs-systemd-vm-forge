@@ -48,7 +48,7 @@ v_check "journalctl -u $E returns logs (FR-016)" \
 v_check "container log shows startup sequence (FR-015)" \
     '_lg=$('"$RUNTIME"' logs omd-s1 2>/dev/null); case "$_lg" in *Started*|*started*|*omd*|*systemd*) ;; *) exit 1;; esac'
 
-v_note "ready-time recorded above; median-of-5 formal baseline = T034 (FR-018)"
+v_note "ready-time recorded above"
 
 # clean stop contract
 rc=$(v_stop omd-s1)

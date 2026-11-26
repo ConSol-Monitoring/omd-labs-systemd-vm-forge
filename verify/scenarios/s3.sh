@@ -53,7 +53,7 @@ while (( t < 60 )); do
 done
 elapsed=$(( $(date +%s) - start ))
 code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cn" 2>/dev/null || echo unknown)
-# (M8, codex 99) require the inspection to have SUCCEEDED and the code to be
+# require the inspection to have SUCCEEDED and the code to be
 # numeric: the old check accepted code=unknown (a failed inspect maps running
 # to false) because it only tested != 0 and != 137, so a failed inspection
 # passed as a "proven" bounded exit. insok=1 only when the inspect produced

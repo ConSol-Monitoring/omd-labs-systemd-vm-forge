@@ -45,7 +45,7 @@ readonly EXIT_DEADLINE=2        # readiness deadline exceeded
 readonly EXIT_KILL=137          # SIGKILL after stop timeout - the only stop-failure outcome
 
 # ---- image / tag resolution (Makefile.common: FLAVOR -> REPO) ---------------
-# Naming-drift fix (Stage 2, consensus B7): the suite must select the SAME
+# Naming-drift fix: the suite must select the SAME
 # image name the Makefile builds (local/omd-labs-systemd-vm-*). The old
 # short name (local/omd-labs-<distro>) silently ran a STALE/WRONG image when
 # one happened to exist. v_image = the OMD image; v_base_image = the
@@ -177,8 +177,7 @@ v_flags() {
 }
 
 # v_suite_label - the labels that mark a container as owned by the
-# verification suite (2026-11-13 recorded fix, 002 analyze round B2,
-# codex): a static marker + the epoch start time. A NAME PREFIX IS NOT
+# verification suite: a static marker + the epoch start time. A NAME PREFIX IS NOT
 # OWNERSHIP - the runner's pre-cleanup (v_precleanup) only ever touches
 # containers carrying the marker label; a user container named e.g.
 # omd-sandbox (unlabeled) is never touched.

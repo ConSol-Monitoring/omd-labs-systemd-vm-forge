@@ -70,5 +70,5 @@ v_check "replacement: sentinel + config intact (root probe)" \
     '[ -n "'"$sent_after"'" ] && v_vol_read '"$VOLDIR"' sentinel.txt | grep -qx "'"$sent_after"'" && v_vol_read '"$VOLDIR"' etc/omd/site.conf >/dev/null'
 
 v_teardown omd-s4b
-v_note "stop-under-load variant = T4 gate (T033)"
+v_note "stop-under-load variant is not covered here"
 v_end

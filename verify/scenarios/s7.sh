@@ -14,7 +14,7 @@ v_begin "S7-$SCEN-$DISTRO"
 
 # (a) not-writable mount
 d=$(fx_not_writable_dir rwfail)
-# codex 85 NOTE: the start time is captured BEFORE v_run (the wall
+# the start time is captured BEFORE v_run (the wall
 # semantics every other timed check in the suite uses)
 astart=$(date +%s)
 v_run omd-s7a "$IMAGE" "$P" "" -e SITENAME=rwfail -v "$d:/omd/sites/rwfail:ro,z"
@@ -98,7 +98,7 @@ mkdir -p /omd/sites/$SITE/tmp
 echo probe-partial-start > /omd/sites/$SITE/tmp/probe-partial-start
 # the REAL site start (the vendor service invokes OMD for site startup):
 /usr/bin/omd start "$SITE" >/dev/null 2>&1
-# BOUNDED proof that a daemon ACTUALLY STARTED (codex 87): the site's OWN
+# BOUNDED proof that a daemon ACTUALLY STARTED: the site's OWN
 # naemon pid file must appear and name a LIVE process whose executable is
 # the naemon binary and whose user is the site. Only then is the durable
 # SUCCESS marker written - it carries the launch evidence.
@@ -139,22 +139,21 @@ v_check "(c) pre-ready site-start failure ? container exit 1 (code=$ccode, elaps
 v_check "(c) the failure is a REAL partial start, not an instant death (wall 5-240 s, elapsed=${celapsed}s)" \
     'set +e; [ '"$celapsed"' -ge 5 ] && [ '"$celapsed"' -le 240 ] || { echo "wall ${celapsed}s out of bounds"; exit 1; }'
 # the expected start-failure reason (the exact FATAL-BLOCK marker, NOT
-# any FATAL substring - codex 85)
+# any FATAL substring)
 v_check "(c) FATAL-BLOCK marker in the stopped container's log (bounded wait)" \
     'v_wait_log omd-s7c "FATAL-BLOCK-BEGIN (omd-ready rc=1"'
 # the DURABLE success marker: the wrapper wrote it ONLY after it had
 # verified a live naemon via the site's OWN pid file (kill -0 on the pid
 # from tmp/run/naemon.pid + /proc/<pid>/exe = the naemon binary + user =
 # the site). It carries the launch evidence (PID / EXE / USER lines). Its
-# absence means the daemon never started -> the check FAILS (codex 87
-# MAJOR: the pre-launch marker proved nothing about the daemon).
+# absence means the daemon never started -> the check FAILS (the pre-launch marker proved nothing about the daemon).
 v_check "(c) the real daemon was RUNNING before the failure (volume: durable verified-startup marker with PID/EXE/USER evidence)" \
     'v_vol_probe '"$d7c"' "test -s /w/tmp/probe-naemon-evidence && grep -q \"^PID=[0-9][0-9]*$\" /w/tmp/probe-naemon-evidence && grep -q \"^EXE=.*naemon$\" /w/tmp/probe-naemon-evidence && grep -q \"^USER=sitefail$\" /w/tmp/probe-naemon-evidence && cat /w/tmp/probe-naemon-evidence"'
 v_check "(c) bounded cleanup ran: the site omd.log records the naemon stop (durable root probe)" \
     'v_vol_probe '"$d7c"' "grep -q \"80-naemon stop\" /w/var/log/omd.log"'
 v_check "(c) bounded cleanup ran: no naemon pid file left (durable root probe)" \
     'v_vol_probe '"$d7c"' "[ -z \"\$(find /w/tmp -name \"*.pid\" -path \"*naemon*\" 2>/dev/null)\" ]"'
-# NOTE 3 convention (codex 81): sweep the per-run volume at teardown
+# NOTE 3 convention: sweep the per-run volume at teardown
 $RUNTIME run --rm -v "$d7c:/w:z" "$IMAGE" \
   sh -c "find /w -mindepth 1 -maxdepth 1 -exec rm -rf {} +" >/dev/null 2>&1 || true
 v_teardown omd-s7c
@@ -172,7 +171,7 @@ v_check "(d) durable fatal reason identifies activating OMD" \
 v_teardown omd-s7d
 
 # (e) forwarder dead at fatal time
-# codex 85 MAJOR-e rework (the old check passed VACUOUSLY - the old kill
+# rework (the old check passed VACUOUSLY - the old kill
 # raced the fast fatal and the "DIRECT-COPY line in journal" check exited
 # 0 by construction when it found nothing; the line was 0x in BOTH green
 # runs): the probe's stdout goes to the JOURNAL (the unit has no
@@ -184,15 +183,15 @@ v_teardown omd-s7d
 # the probe's exit via PIPESTATUS - the contract under test is preserved;
 # the spec's "in the journal" is satisfied - the line IS logged to the
 # journal, the tap is only the observation channel after the volatile
-# journal is gone). Precondition sync (codex: "best-effort production
-# diagnostics do not excuse failing to arrange the test precondition"):
+# journal is gone). Precondition sync (best-effort production diagnostics do not excuse
+# failing to arrange the test precondition):
 # the fatal is DELAYED (wrapper sleep 45; omd.service stays activating so
 # the probe polls), the forwarder is killed at t=8, and its death is
 # PROVEN (bounded kill -0 poll) at t=10-30 - well BEFORE the fatal at
 # t=45+. The degraded line for a dead forwarder is the probe's own
 # "DIRECT-COPY: status=4 (forwarder dead - pipe copy skipped)" (the
 # documented status=4, probe :175-176). The fatal-reason file is
-# HARD-asserted (no file-write failure is injected in this case - codex:
+# HARD-asserted (no file-write failure is injected in this case;
 # do not convert retrieval failure into a passing note).
 # Plain heredoc fixtures (zero escape layering - the RUN printf approach
 # was proven dash-broken; the ADD bodies are context-independent text).
@@ -245,14 +244,14 @@ v_check "(e) forwarder dead at fatal time ? exit still 1 (code=$ecode)" \
 v_check "(e) the REAL probe logged the dead-forwarder degradation line (DIRECT-COPY: status=4)" \
     'set +e; tmp=$(mktemp -d); for i in 1 2 3 4 5 6 7 8; do $RUNTIME cp omd-s7e:/var/log/omd-labs/probe-out.tap "$tmp/o" 2>/dev/null && [ -s "$tmp/o" ] && break; sleep 1; done; grep -q "DIRECT-COPY: status=4" "$tmp/o" || { echo "no status=4 line:"; tail -5 "$tmp/o" 2>/dev/null; rm -rf "$tmp"; exit 1; }; grep "DIRECT-COPY: status=4" "$tmp/o" | head -1; rm -rf "$tmp"'
 # the guaranteed artifact: the writable-layer fatal-reason file (HARD -
-# no write failure is injected in this case; codex 85: retrieval failure
+# no write failure is injected in this case;retrieval failure
 # is a test failure, not a note)
 v_check "(e) the writable-layer fatal-reason file carries the reason (guaranteed artifact)" \
     'set +e; tmp=$(mktemp -d); $RUNTIME cp omd-s7e:/var/log/omd-labs/fatal-reason "$tmp/r" 2>/dev/null && grep -q "READY-FATAL" "$tmp/r" && head -1 "$tmp/r"; rc=$?; rm -rf "$tmp"; exit $rc'
 v_teardown omd-s7e
 
 # (f) injected-hang battery (B2/N2)
-# T028 (latent - the s7 sub-item had never executed): the old f1/f1b
+# (latent - the s7 sub-item had never executed): the old f1/f1b
 # injections used `sed "1a exec sleep 9999"` - the EXEC made the sleep
 # PID 1 (replacing the entry), so the container NEVER ran the bootstrap
 # and NEVER exited (code=0 - still alive when asserted). The faithful
@@ -276,7 +275,7 @@ v_check "(f1) the pre-init budget FATAL is recorded (the bounded child was kille
     'v_fatal omd-s7f1 "step failed (rc=1"'
 v_check "(f1) the injected pre-init child was reached (durable sentinel)" \
     'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7f1:/var/log/omd-labs/.s7-f1-reached "$tmp/mark" && test -f "$tmp/mark"; rc=$?; rm -rf "$tmp"; exit $rc'
-# T028: the old check ran `journalctl` via exec - which FAILS on a stopped
+# the old check ran `journalctl` via exec - which FAILS on a stopped
 # container, so the non-empty error text made it pass VACUOUSLY (always 0).
 # The real proof that the entry died BEFORE /sbin/init: the container log
 # carries NO systemd journal lines (systemd's own lines DO appear in
@@ -285,7 +284,7 @@ v_check "(f1) no systemd ever ran (log carries no systemd[1] lines - died before
     'set +e; l=$($RUNTIME logs omd-s7f1 2>/dev/null | head -400); [ -n "$l" ] || { echo "no container log captured - cannot prove absence (guard: a missing log is not a pass)"; exit 1; }; n=$(echo "$l" | grep -c "systemd\[1\]"); [ "$n" -eq 0 ]'
 v_teardown omd-s7f1
 
-# f1b: LATE-INVOCATION remaining budget (N2). codex 85 MAJOR: the old
+# f1b: LATE-INVOCATION remaining budget (N2). the old
 # injection (one run_bounded child doing `sleep 100; exec sleep 9999`)
 # computed its cap at t~0 (remaining ~115 s) - the sleep 100 ran INSIDE
 # the cap, so it never exercised the late-invocation path. The faithful
@@ -370,7 +369,7 @@ v_check "(f3) systemd recorded the watchdog timeout before exit" \
 v_teardown omd-s7f3
 
 # (g) FULL-PIPE + baseline (B4) - the direct_copy write path, REAL probe
-# codex 85 BLOCKER: the old test's fill loop wrote to /dev/null and killed
+# the old test's fill loop wrote to /dev/null and killed
 # the forwarder, so the pipe was NEVER filled or blocked - it exercised the
 # dead-forwarder path (status=4, covered by (e)), NOT the write path at all.
 # Rework - the REAL probe's direct_copy (omd-ready-check :171-211) opens
@@ -397,7 +396,7 @@ v_teardown omd-s7f3
 # before the probe, t1 after) so the write operation's bound is measured on
 # the operation, not just the container. The fatal is (c)-style (wrapper
 # exit 1). The fatal-reason file is HARD-asserted (no file-write failure is
-# injected - codex 85: retrieval failure is a test failure, not a note).
+# injected -retrieval failure is a test failure, not a note).
 cat >"$FIXDIR/site-start-fatal-fast.sh" <<'WEOF'
 #!/usr/bin/env bash
 # TEST-ONLY s7(g): instant site-start failure (fast fatal path).
@@ -459,7 +458,7 @@ for gcase in "baseline 0 sent (the happy path - REAL forwarder, REAL probe)" \
     $RUNTIME cp omd-s7"$gname":/var/log/omd-labs/probe-out.tap "$gtap/o" 2>/dev/null || true
     $RUNTIME cp omd-s7"$gname":/var/log/omd-labs/probe-tap.t0 "$gtap/t0" 2>/dev/null || true
     $RUNTIME cp omd-s7"$gname":/var/log/omd-labs/probe-tap.t1 "$gtap/t1" 2>/dev/null || true
-    # codex 87 MAJOR: the exit assertion was DISCARDED by the old
+    # the exit assertion was DISCARDED by the old
     # `set +e; [ "$gcode" = 1 ]; grep ...` (semicolon - v_check counts
     # only the final command's status, common.sh:344-350), so a probe
     # exiting 255/137 would still pass. Now the clause is MANDATORY

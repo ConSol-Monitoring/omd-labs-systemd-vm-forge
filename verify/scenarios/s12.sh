@@ -98,7 +98,7 @@ B64_A=$(printf '%s' "omdadmin:$PW_A" | base64 -w0)
 B64_B=$(printf '%s' "omdadmin:$PW_B" | base64 -w0)
 # (b) the TRIMMED variant is derived from PW_B itself: strip exactly one
 # leading and one trailing character (the TRUE trim of the verbatim value -
-# codex F4 05-codex-impl-review: the hand-written variant had lost the
+# the hand-written variant had lost the
 # apostrophe, so the negative check tested a second mutation, not the trim)
 PW_B_TRIM="${PW_B#?}"; PW_B_TRIM="${PW_B_TRIM%?}"
 B64_TRIM=$(printf '%s' "omdadmin:$PW_B_TRIM" | base64 -w0)
@@ -228,7 +228,7 @@ d2=$(fx_d6_interrupted "$SITE" version-link)
 # SEED A KNOWN old password into the fixture's generated htpasswd entry so
 # the invalidation oracle is a LOGIN PAIR, not a hash-text comparison:
 # htpasswd rewrites the salt/hash even for the SAME password, so "new hash
-# != old hash" alone cannot prove the old password is dead (codex F1).
+# != old hash" alone cannot prove the old password is dead.
 # Root-side htpasswd -b (same idiom as (iii)/(iv); -b keeps the value out of
 # the host shell's process listing; the value is a known test constant).
 PW_OLD=knownoldpw
@@ -298,7 +298,7 @@ v_teardown omd-s12iii
 # OMD_LABS_PRE_COMMIT_FRESH (which immediately
 # precedes touch "$COMPLETE") - the injection lands BETWEEN the credential
 # step and the commit, so: exit 1, entry-fatal present WITHOUT the value,
-# COMPLETE absent, INPROG RETAINED (T027: the rollback retains the
+# COMPLETE absent, INPROG RETAINED (the rollback retains the
 # provenance marker), and the retry completes the creation. The fatal line
 # mirrors run_bounded's format ("step failed (rc=N): <desc>") with a
 # deterministic rc=99 and NEVER carries the value.
@@ -390,7 +390,7 @@ v_teardown omd-s12k-retry
 
 # ---------------------------------------------------------------------------
 # (l)/(m)/(n) the REAL production failure path - the credential TOOL is
-# broken in a test-only sub-build (codex F2 05-codex-impl-review: the (j)/(k)
+# broken in a test-only sub-build (the (j)/(k)
 # injections above run AFTER the real setter succeeded and author their own
 # fatal text, so they prove ordering/rollback only). Here the in-image
 # set_admin_password is the thing that fails - the entry's run_bounded

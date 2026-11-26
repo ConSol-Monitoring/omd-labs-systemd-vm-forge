@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S11b - Base runtime/derived install smoke (Stage 2, 99-consensus B6; gates
+# S11b - Base runtime/derived install smoke (gates
 # candidate publication). The base image's PRODUCT CLAIM: its labs.consol.de
 # repos let an OMD package be installed and yield a WORKING site image. The
 # reproducible variant (build-time install on the base) is exercised here:

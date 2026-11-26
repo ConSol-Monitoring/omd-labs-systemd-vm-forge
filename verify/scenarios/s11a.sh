@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S11a - Base (OMD-less chassis) no-site boot (Stage 2, 99-consensus B6).
+# S11a - Base (OMD-less chassis) no-site boot.
 # The base image boots WITHOUT OMD: systemd-as-PID1, the ready gate, the edge
 # + sshd + cron owned by the chassis, and both labs.consol.de repos configured.
 # Asserts the no-OMD chassis contract: readiness, unit states, the EXACT

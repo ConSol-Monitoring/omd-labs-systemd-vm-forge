@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# S11a-failfast - Base (OMD-less chassis) + SITENAME => fail-fast (Stage 2,
-# 99-consensus B1/B6). The base has no OMD package, so requesting a site must
+# S11a-failfast - Base (OMD-less chassis) + SITENAME => fail-fast.
+# The base has no OMD package, so requesting a site must
 # FATAL in <5 s (named cause in /var/log/omd-labs/entry-fatal), exit 1, and
 # leave NO partial /omd/sites/<name> behind (the check runs before any site
 # filesystem mutation).

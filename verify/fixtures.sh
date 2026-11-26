@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # verify/fixtures.sh - fixture builders for the 001-systemd-vm-startup
-# verification suite (T003). Each builder is idempotent: safe to re-run.
+# verification suite. Each builder is idempotent: safe to re-run.
 #
 # Sourced by scenario scripts; requires common.sh already sourced and
 # `set -euo pipefail` in force.
@@ -29,14 +29,14 @@ FIX_GID=${FIX_GID:-1234}
 # the target image's REAL `omd` group gid - probed from the image (container
 # root view), NEVER hardcoded. EMPIRICAL 2026-11-10: rocky = 996, debian =
 # 106. A hardcoded 0 made the g1 ambiguity guard (entry:345) un-fireable and
-# masked the real behavior (debate 59 F2). The home-dir group invariant is
+# masked the real behavior. The home-dir group invariant is
 # "home group = omd group, primary gid = site name" (a DIFFERENT gid than the
 # site's primary), so the fixture's top dir is chowned to the real omd gid.
 fx_omd_gid() { # fx_omd_gid -> the image's omd group gid
     $RUNTIME run --rm --entrypoint sh "$IMAGE" -c 'getent group omd | cut -d: -f3'
 }
 
-# fx_image_id [image] -> the container-image ID (default: $IMAGE). debate 61
+# fx_image_id [image] -> the container-image ID (default: $IMAGE).
 # N2: the golden cache key must be tied to the image, not just the .golden-ok
 # flag - a rebuilt tag with the same name must invalidate the cached tree.
 fx_image_id() {
@@ -98,7 +98,7 @@ fx_settings_file() {
 }
 
 # ---------------------------------------------------------------------------
-# GOLDEN site (debate 60 F4): a REAL, version-accurate site home dir created
+# GOLDEN site: a REAL, version-accurate site home dir created
 # by the image's own `omd create`, once per (distro, SITE NAME). The site
 # name must match the fixture's site because OMD bakes the site name into
 # the tree (apache vhost, site.conf, web credentials); a name mismatch would
@@ -129,7 +129,7 @@ fx_golden() { # fx_golden <distro> <site>
     # root-side idempotency: the host user (uid 1000) is NOT a member of the
     # site-owned golden top dir (0750, group omd) - a host [ -f ] would always
     # EACCES even when the golden is valid (all volume checks are
-    # root-probe-side per the OWNERSHIP MODEL above). DEBATE 61 N2: the cache
+    # root-probe-side per the OWNERSHIP MODEL above). the cache
     # key is (image id, site) - the flag file carries both; a rebuilt image
     # (new id) or a different site name INVALIDATES the cached golden.
     if [ -d "$gd" ] && [ -n "$imgid" ] && v_vol_probe "$gd" "test -e /w/.golden-ok && grep -qx 'image=$imgid' /w/.golden-ok && grep -qx 'site=$site' /w/.golden-ok" >/dev/null 2>&1; then
@@ -174,7 +174,7 @@ fx_golden() { # fx_golden <distro> <site>
         fx_golden_cleanup "$gname"
         return 1
     fi
-    # clean stop (exit 130/0), then mark COMPLETE root-side. DEBATE 61 N2:
+    # clean stop (exit 130/0), then mark COMPLETE root-side. 
     # the flag is written ONLY after a clean stop - an unclean stop
     # invalidates the golden (the tree may be mid-write) and forces a
     # rebuild on the next call
@@ -194,7 +194,7 @@ fx_golden() { # fx_golden <distro> <site>
     if v_vol_probe "$gd" "test -L /w/version && grep -q CONFIG_ /w/etc/omd/site.conf" >/dev/null; then
         local gmdgid
         gmdgid=$(fx_omd_gid)
-        # DEBATE 61 N2: the flag carries the cache key (image id, site) -
+        # the flag carries the cache key (image id, site) -
         # the idempotency check above compares both
         v_vol_probe "$gd" "printf 'image=%s\nsite=%s\n' '$imgid' '$site' > /w/.golden-ok && chown 1000:$gmdgid /w/.golden-ok" >/dev/null || true
         fx_golden_cleanup "$gname"
@@ -226,7 +226,7 @@ fx_real_site_tree() {
     fx_copy_tree "$gd" "$d" "$uid" "$gid"
 }
 
-# two-mount root-side copy (debate 60 F4): src (golden, site-owned top dir)
+# two-mount root-side copy: src (golden, site-owned top dir)
 # -> dst (fresh host-owned dir from fx_root_reset); strip the golden flag
 # AND the entry's bootstrap markers (the fixture re-adds the markers it
 # wants to test), then chown to the fixture identity. v_vol_probe mounts ONE
@@ -306,8 +306,7 @@ fx_d6_interrupted() { # fx_d6_interrupted <site> <variant>
     local d="$FIXDIR/s6d-$site-$variant"
     case $variant in
         account-plus-tree)
-            # REAL tree (per-site golden) + identity + marker LAST (debate
-            # 60 F1)
+            # REAL tree (per-site golden) + identity + marker LAST
             fx_real_site_tree "$site" "$FIX_UID" "$FIX_GID" "$d"
             _fx_identity "$d"
             v_vol_probe "$d" "touch /w/.omd-labs-init-inprogress" >/dev/null
@@ -354,7 +353,7 @@ fx_d6_interrupted() { # fx_d6_interrupted <site> <variant>
             # OCCUPIED ACCOUNT is created by the s6.sh test-only sub-image
             # (it must exist BEFORE the entry runs - a host-side useradd is
             # not possible, the account lives in the container's
-            # /etc/passwd, not on the volume). (debate 60 F3)
+            # /etc/passwd, not on the volume).
             fx_real_site_tree "$site" "$FIX_UID" "$FIX_GID" "$d"
             _fx_identity "$d"
             v_vol_probe "$d" "touch /w/.omd-labs-init-inprogress" >/dev/null
@@ -369,7 +368,7 @@ fx_identity_lost() { # fx_identity_lost <site>
     local d="$FIXDIR/s6g2-$site"
     # REAL (per-site golden) tree: the resume path runs `omd enable`
     # (restore_registration), which needs a version-accurate tree
-    # (debate 60 F4)
+    #
     fx_real_site_tree "$site" "$FIX_UID" "$FIX_GID" "$d"
     # marker as the entry writes it (site:omd), root-side
     v_vol_probe "$d" "touch /w/.omd-labs-init-complete && chown $FIX_UID:$(fx_omd_gid) /w/.omd-labs-init-complete" >/dev/null
@@ -383,7 +382,7 @@ fx_identity_recorded() { # fx_identity_recorded <site> <uid> <gid>
     echo "$d"
 }
 
-# S6g7 (T026, codex 75 B1): MALFORMED recorded identity - the single line of
+# S6g7: MALFORMED recorded identity - the single line of
 # .omd-labs-site-identity does not carry a numeric uid (corruption / hand
 # edit / a hostile volume). The entry must fatal "malformed" BEFORE any
 # write (the restore path re-writes the identity file - a fail-fast must not

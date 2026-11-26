@@ -33,7 +33,7 @@ v_check "listener address is the env value (0.0.0.0:4730)" \
     "$RUNTIME exec omd-s5 sh -c 'ss -ltn | grep 4730 | grep -q \"0.0.0.0\"'"
 
 # no-customization baseline: no 4730 listener (S2/S4 runs)
-# N2 (codex 75): the negative check must first PROVE it observed a real
+# N2: the negative check must first PROVE it observed a real
 # listener list - an empty capture (exec failed / ss missing) would make
 # the case-statement pass for the wrong reason.
 v_teardown omd-s5

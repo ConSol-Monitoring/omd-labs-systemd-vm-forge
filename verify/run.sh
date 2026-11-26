@@ -15,10 +15,10 @@ set -euo pipefail
 
 SCEN=${1:?"usage: run.sh <scenario> [distro rocky|debian] [tag] [subitem]"}
 DISTRO=${2:-rocky}
-# (M7, codex 99) the tag is ALWAYS argument 3 and the subitem ALWAYS argument
+# The tag is ALWAYS argument 3 and the subitem ALWAYS argument
 # 4 (s6 d/f/g, ...). The old form silently dropped the explicitly supplied tag
 # whenever a 4th argument was present (run.sh s6 rocky candidate g verified
-# the branch-default image, not candidate - wrong-image smoke, debate/76).
+# the branch-default image, not candidate).
 TAG=${3:-$(git rev-parse --abbrev-ref HEAD | sed 's/^master$/nightly/')}
 
 case $DISTRO in

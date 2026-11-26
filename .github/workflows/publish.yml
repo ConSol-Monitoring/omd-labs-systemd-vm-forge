@@ -22,7 +22,7 @@
 # (only EVEN minors are stable releases; odd minors exist only in the
 #  testing channel, where they are date-stamped dailies reached via `master`)
 #
-# Operational contract (2026-11-14 spar round, 99-consensus.md A5):
+# Operational contract:
 #   - the refs master / latest / v<maj>.<min> must exist in this repository
 #     (the build checks out the matching ref so the chassis matches the OMD
 #     package); the workflow files themselves must exist on the DEFAULT

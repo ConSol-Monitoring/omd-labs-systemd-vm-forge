@@ -7,7 +7,7 @@
 #     documented invocation flags, matching mount path); shell/bash/bashvol GONE;
 # (c) missing prerequisites: run WITHOUT --privileged => no hang, bounded
 #     non-zero exit, readable error naming the missing prerequisite.
-# Docker variants of (a)/(c) are the T1 gate (T031).
+# Docker variants of (a)/(c) are the T1 gate.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"
 . "$VER_DIR/fixtures.sh"
@@ -63,7 +63,7 @@ v_check "(b) make stop exit code $mcode (130/0, not 137)" \
 
 # the make targets use a FIXED container name (omd-labs-make1); `make stop`
 # stops but does NOT remove it - remove it so the startvol phase (same
-# name) can start its own container. NOTE (contract, T031): the documented
+# name) can start its own container. NOTE (contract): the documented
 # make workflow reuses one name per site - running `make start` twice
 # without `podman rm -f omd-labs-make1` collides; the README documents the
 # removal step.
@@ -104,7 +104,7 @@ if [ "$run_rc" -eq 0 ]; then
         sleep 1; t=$((t + 1))
     done
     code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cn" 2>/dev/null || echo unknown)
-    # (M8, codex 99) require a SUCCESSFUL inspection (numeric exit code): the
+    # require a SUCCESSFUL inspection (numeric exit code): the
     # old check accepted code=unknown (failed inspect maps running to false)
     # because it only tested != 0 and != 137, so a failed inspection passed
     # as a "proven" bounded exit.
@@ -126,5 +126,5 @@ v_teardown "$cn"
 rm -f "$c_out"
 v_vol_wipe "$MAKE_VOL" || true
 
-v_note "docker parity of (a)/(c) = T031 (T1 gate); stop-under-load = T033 (T4 gate)"
+v_note "docker parity of (a)/(c) and stop-under-load are not covered here"
 v_end

@@ -29,7 +29,7 @@ v_check "5 site daemons run as user $SITE" \
     "$RUNTIME exec omd-s2 sh -c 'ps -o user= -C naemon | sort -u | head -1' | grep -qx $SITE"
 v_check "HTTPS /$SITE/ through the edge (host-side)" \
     "curl -sk -o /dev/null -w '%{http_code}' --max-time 5 https://127.0.0.1:$P/$SITE/ | grep -E '^(302|200)$'"
-v_note "site-start ready-time (first start): see gate and web availability evidence above; formal median-of-5 baseline = T034 (FR-018)"
+v_note "site-start ready-time (first start): see gate and web availability evidence above"
 
 # --- restart same container: resume ---
 v_stop omd-s2 >/dev/null
@@ -86,5 +86,5 @@ v_check "SC-002: both volumes populated independently (root probe)" \
     'v_vol_ls '"$V1"' .omd-labs-init-complete etc && v_vol_ls '"$V2"' .omd-labs-init-complete etc'
 v_teardown omd-s2c2 omd-s2c1
 
-v_note "site-start reference ready-time: see gate and web availability evidence above (formal median-of-5 = T034)"
+v_note "site-start reference ready-time: see gate and web availability evidence above"
 v_end
