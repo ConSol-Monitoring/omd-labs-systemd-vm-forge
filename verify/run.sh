@@ -10,8 +10,7 @@
 #   - one scenario per invocation; scenario runs are never concurrent
 #   - unique host port per scenario (18451..18461)
 #   - each scenario writes its own uniquely named section of results.md
-#   - the suite MUST be runnable against any image (baseline images included);
-#     a scenario that cannot pass on an old image records FAIL (red baseline)
+#   - run scenarios against the current project images
 set -euo pipefail
 
 SCEN=${1:?"usage: run.sh <scenario> [distro rocky|debian] [tag] [subitem]"}
@@ -35,7 +34,7 @@ IMAGE=$(v_image "$DISTRO" "$TAG")
 export SCEN DISTRO SLOT EDGE_UNIT CRON_UNIT SSH_UNIT IMAGE TAG
 
 # the complete documented end-to-end bound (360 s) - overridable for bounded
-# red-baseline runs against images without the omd-ready unit (T004)
+# bounded runs
 export READY_DEADLINE="${READY_DEADLINE:-360}"
 export OMD_VERIFY_LOCK
 export RESULTS_FILE

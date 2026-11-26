@@ -59,7 +59,7 @@ v_check "/s11b answers 2xx/3xx (site UI / login redirect)" \
 v_check "omd status s11b rc 0 (site running)" \
     '(set +e; out=$('"$RUNTIME"' exec omd-s11b omd status s11b); rc=$?; echo "$out"; echo "omd status rc=$rc"; [ "$rc" = "0" ])'
 
-# clean stop contract (contrast verify/baseline.md)
+# clean stop contract
 rc=$(v_stop omd-s11b)
 code=$(v_exited_code omd-s11b)
 v_check "clean stop -t 30 ends 130/0, not 137 (exit code: $code, stop rc: $rc)" \

@@ -25,6 +25,13 @@ RUNTIME="${RUNTIME:-podman}"
 # run.sh holds the scenario lock throughout container work and refreshes its
 # timestamp after acquisition; v_precleanup uses that boundary to prove staleness.
 OMD_VERIFY_LOCK="${OMD_VERIFY_LOCK:-/tmp/omd-verify-suite.lock}"
+# Rootless systemd containers consume the host user's key quota.
+if [ -r /proc/key-users ]; then
+    key_usage=$(awk -v uid="$(id -u):" '$1 == uid {print $4}' /proc/key-users)
+    if [[ $key_usage =~ ^([0-9]+)/([0-9]+)$ ]] && (( BASH_REMATCH[2] - BASH_REMATCH[1] < 40 )); then
+        echo "WARNING: fewer than 40 keys remain in the rootless per-user kernel.keys.maxkeys quota; check for stale containers" >&2
+    fi
+fi
 SELABEL=""
 if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
     SELABEL=":z"
@@ -252,7 +259,7 @@ v_fatal() { # v_fatal <name> <pattern>
         return 1
     fi
     rm -rf "$tmp"
-    # no file (e.g. image predates the entry): fall back to the container log
+    # Fall back to the container log if the fatal file cannot be copied.
     v_wait_log "$name" "$pat"
 }
 

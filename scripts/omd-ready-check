@@ -224,10 +224,10 @@ while :; do
         (( remaining > 0 )) || fatal "$last_rc" "$last_reason"
         limit=3; (( remaining < limit )) && limit=$remaining
         query_rc=0
-        state=$(timeout -k 1 "$limit" systemctl show "$u" -p LoadState -p ActiveState -p UnitFileState 2>/dev/null) || query_rc=$?
+        state=$(timeout -k 1 "$limit" systemctl show "$u" -p LoadState -p ActiveState -p UnitFileState -p Job 2>/dev/null) || query_rc=$?
         if [ "$query_rc" != 0 ]; then
             if (( SECONDS - T0 >= GATE_WINDOW )) && { [ "$query_rc" = 124 ] || [ "$query_rc" = 137 ]; }; then
-                fatal "$last_rc" "$last_reason"
+                fatal 2 "unit query timed out: $u"
             fi
             unit_ok=0; pending+="${u}=query-failed "
             last_rc=2; last_reason="required services pending: ${pending}"
@@ -235,10 +235,11 @@ while :; do
         fi
         load=$(sed -n 's/^LoadState=//p' <<<"$state")
         active=$(sed -n 's/^ActiveState=//p' <<<"$state")
+        job=$(sed -n 's/^Job=//p' <<<"$state")
         enabled=$(sed -n 's/^UnitFileState=//p' <<<"$state")
         [ "$load" = loaded ] || fatal 1 "unit ${u} has LoadState=${load:-unknown}"
         [ "$active" != failed ] || fatal 1 "unit ${u} failed"
-        if [ "$u" = omd.service ] && [ "$enabled" = disabled ] && [ "$active" = inactive ]; then
+        if [ "$u" = omd.service ] && [ "$enabled" = disabled ] && [ "$active" = inactive ] && [ -z "$job" ]; then
             omd_disabled=1
             if [ "$disabled_notice" = 0 ]; then
                 echo "READY: omd.service disabled by operator; skipping site checks"

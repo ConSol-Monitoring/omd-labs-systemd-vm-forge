@@ -62,6 +62,9 @@ v_check "readiness (gate + /auditsite/)" \
 enabled_list=$($RUNTIME exec omd-s8 systemctl list-unit-files --state=enabled --no-legend 2>/dev/null | tr '\n' '; ' || true)
 v_note "enabled unit files (evidence): $enabled_list"
 
+v_check "system MariaDB is disabled and inactive" \
+    '$RUNTIME exec omd-s8 sh -c "test \"\$(systemctl is-enabled mariadb.service)\" = disabled && test \"\$(systemctl is-active mariadb.service)\" = inactive"'
+
 v_check "vendor omd unit is enabled and loaded from its package fragment" \
     '$RUNTIME exec omd-s8 sh -c "test \"\$(systemctl is-enabled omd.service)\" = enabled && test \"\$(systemctl show -p Id --value omd.service)\" = omd.service && test \"\$(systemctl show -p FragmentPath --value omd.service)\" = /usr/lib/systemd/system/omd.service"'
 v_check "required system services and readiness unit are enabled" \

@@ -241,47 +241,10 @@ fx_copy_tree() {
         sh -c "cp -a /g/. /w/ && rm -f /w/.golden-ok /w/.omd-labs-init-complete /w/.omd-labs-init-inprogress /w/.omd-labs-site-identity && chown -R $uid:$gid /w && chown $uid:$omdgid /w && chmod 0750 /w" >/dev/null
 }
 
-# ---------------------------------------------------------------------------
-# MINIMAL FAKE tree (pre-marker legacy stand-in) for fixtures that fatals
-# BEFORE reaching any omd call, so the fake `version -> /omd/versions/default`
-# symlink (site_version would be "default") is never consulted by OMD:
-#   - f (row 3c): odm_tree_complete returns 1 (site.conf absent) -> fatal
-#     before any omd call
-#   - g1 (B2 ambiguous): adopted -> infer_legacy_identity -> the omd-gid
-#     guard fatals before any omd call / mutation
-# (debate 60 F5: keep the minimal shape here; g2/g3 + the d-real variants use
-# fx_real_site_tree). OMD invariants (user_verify, omd.py:480-508): non-root
-# numeric owner, version symlink, etc/omd/site.conf. Home dir group = omd
-# group (fx_omd_gid), subfolders group = site primary gid (the D6 B2
-# distinction). args: <uid> <gid> <path> (NO markers - callers add them)
-# ---------------------------------------------------------------------------
-_fx_site_tree() {
-    local uid=$1 gid=$2 d=$3 tmp omdgid
-    fx_root_reset "$d"
-    omdgid=$(fx_omd_gid)
-    tmp=$(mktemp -d)
-    mkdir -p "$tmp/etc/omd" "$tmp/var/log" "$tmp/local" "$tmp/tmp/run"
-    echo "cfg=1" >"$tmp/etc/omd/site.conf"
-    ln -s /omd/versions/default "$tmp/version"
-    cp -a "$tmp/." "$d/"
-    rm -rf "$tmp"
-    # root-side chown: numbers are the CONTAINER view - the same mapping the
-    # entry runs in
-    v_vol_probe "$d" "chown -R $uid:$gid /w && chown $uid:$omdgid /w && chmod 0750 /w" >/dev/null
-}
-
 # S6d: interrupted-creation fixtures (D6 row 3a, per-state) - each dir
 # carries the in-progress marker + a specific partial state (quickstart S6d).
-# DEBATE 60 F1 REWORK: the in-progress marker is added LAST, after every
-# reset/copy (the old code touched the marker first and then the tree
-# builder's fx_root_reset removed it - the fixtures silently became
-# adoption cases, not recovery cases).
-#
-# Realism (entry create_site ordering): groupadd+useradd -> identity file
-# -> apache group -> fstab line -> chown top -> omd create --reuse ->
-# commit. So every variant "at or after the account step" carries the
-# RECORDED identity file (uid=1234 gid=1234, owned 1234:1234): the recovery
-# then reads the recorded identity instead of inferring.
+# The fixture supplies the recorded identity and in-progress marker.
+# Current creation records identity before the marker and account setup.
 #
 # Expected outcomes (encoded per variant; the s6.sh loop asserts exactly
 # these): site_mount dispatches on markers FIRST (COMPLETE then INPROG,
@@ -401,139 +364,6 @@ fx_d6_interrupted() { # fx_d6_interrupted <site> <variant>
     echo "$d"
 }
 
-# S6e (T023): REAL legacy volume - created by the OLD (baseline-red) image's
-# OWN tooling, so it carries exactly what a real old-image volume carries:
-# a complete OMD tree (relative version link, CONFIG_ site.conf), the
-# stored web credential (etc/htpasswd, apache Basic-Auth user omdadmin)
-# with a KNOWN password (FX_LEGACY_PW - the scenario asserts the stored
-# credential still logs in after adoption), an ALTERED site.conf value
-# (CONFIG_ADMIN_MAIL - the scenario asserts `omd config show` returns the
-# STORED value), correct numeric ownership (top uid:omdgid 0750,
-# subfolders uid:gid 0755), and NO .omd-labs-* markers (the old image
-# never writes them - that is what makes the volume adoptable, row 3b).
-#
-# DEBATE 64 B1/B2 REWORK: the fixture uid and primary gid are DISTINCT
-# (FX_LEGACY_UID/FX_LEGACY_GID, default 2001/2002 - the old 1001/1001 made
-# a wrong-field ownership check pass by coincidence), and the fixture
-# seeds SENTINELS in the persistent paths (etc/omd, var/lib, local) so the
-# scenario can prove "sentinel/monitoring data untouched". The .meta file
-# is the SINGLE SOURCE OF TRUTH for the scenario's assertions: it records
-# the baseline image id, the requested pw/mail values and the uid/gid, and
-# the reuse validation compares ALL of them (a retagged baseline or a
-# changed override REBUILDS the volume - no stale data, no misleading
-# failure).
-#
-# The old image bakes the `demo` site at BUILD time (user, /opt/omd/sites/
-# demo, fstab tmpfs line); an arbitrary site name needs the same preconditions
-# created at RUN time (EMPIRICAL 2026-11-10 - omd create --reuse failed
-# without the apache user in the site group AND the fstab tmpfs line):
-#   groupadd + useradd <site> (secondary group omd) + usermod -aG <site>
-#   <apache user> + /opt/omd/sites/<site> + the fstab tmpfs entry (NAME
-#   form uid=<site>, - omd fstab_verify rejects numeric uids), then
-#   omd create --reuse <site> + omd reset etc/ (as <site>) +
-#   set_admin_password (KNOWN) + site.conf alter + sentinel seeding.
-#
-# Idempotency (root-side probe + .meta validation, as documented above):
-# the tree is site-owned (host EACCES) and a rebuild is needed whenever the
-# baseline image id, the requested pw/mail, or the marker/sentinel state
-# disagrees with .meta.
-# fx_real_legacy_volume <distro> <site> -> prints the volume dir
-fx_real_legacy_volume() { # fx_real_legacy_volume <distro> <site>
-    local distro=$1 site=$2
-    local d="$FIXDIR/s6e-legacy-$distro-$site"
-    local oldimg="local/omd-labs-$distro:baseline-red"
-    local oldimgid pw mail u g
-    pw=${FX_LEGACY_PW:-T023legacyPW}
-    mail=${FX_LEGACY_MAIL:-t023-legacy@omd.example}
-    u=${FX_LEGACY_UID:-2001}
-    g=${FX_LEGACY_GID:-2002}
-    oldimgid=$(fx_image_id "$oldimg")
-    local meta="$d.meta"
-    # reuse validation (debate 64 NOTE): baseline image id + requested
-    # values + marker-free volume WITH the sentinels all must agree
-    if [ -f "$meta" ] \
-        && [ "$(sed -n 's/^image=//p' "$meta")" = "$oldimgid" ] \
-        && [ "$(sed -n 's/^pw=//p' "$meta")" = "$pw" ] \
-        && [ "$(sed -n 's/^mail=//p' "$meta")" = "$mail" ] \
-        && v_vol_probe "$d" "test -L /w/version && grep -q CONFIG_ADMIN_MAIL /w/etc/omd/site.conf && grep -q omdadmin /w/etc/htpasswd && { for f in /w/etc/omd/sentinel.conf /w/var/lib/sentinel.dat /w/local/sentinel.txt; do grep -q 'SENTINEL_T023=$distro' \"\$f\" || exit 1; done; } && ! ls /w/.omd-labs-* 2>/dev/null" >/dev/null 2>&1; then
-        echo "$d"
-        return 0
-    fi
-    fx_root_reset "$d"
-    $RUNTIME run --rm -v "$d:/omd/sites/$site:z" "$oldimg" bash -c "
-        export SITENAME=$site
-        AU=apache; [ \"\$(. /etc/os-release 2>/dev/null; echo \${ID:-})\" = debian ] && AU=www-data
-        getent group $site >/dev/null || groupadd -g $g $site
-        id $site >/dev/null 2>&1 || useradd -u $u -g $site -G omd -d /omd/sites/$site -M -s /bin/bash $site
-        usermod -aG $site \$AU
-        mkdir -p /opt/omd/sites/$site
-        chown $site:omd /opt/omd/sites/$site
-        # EMPIRICAL 2026-11-10: omd fstab_verify REQUIRES the NAME form
-        # uid=<site>, (omd.py fstab_verify: the line must carry "uid=%s," %
-        # sitename + the mountpoint) - a numeric uid=<num>, is REJECTED
-        grep -q \"/opt/omd/sites/$site/tmp\" /etc/fstab || echo \"tmpfs  /opt/omd/sites/$site/tmp tmpfs noauto,user,mode=755,uid=$site,gid=$site 0 0\" >> /etc/fstab
-        omd create --reuse $site || exit 1
-        su - $site -c \"omd reset etc/\" || exit 1
-        su - $site -c \"set_admin_password $pw\" || exit 1
-        su - $site -c \"sed -i \\\"s|^CONFIG_ADMIN_MAIL=.*|CONFIG_ADMIN_MAIL='$mail'|\\\" /omd/sites/$site/etc/omd/site.conf\" || exit 1
-        # seeded sentinels (debate 64 B2): the scenario asserts their
-        # content + uid/gid/mode are UNTOUCHED by the adoption
-        su - $site -c \"mkdir -p /omd/sites/$site/var/lib && printf 'SENTINEL_T023=$distro config\\n' > /omd/sites/$site/etc/omd/sentinel.conf && printf 'SENTINEL_T023=$distro monitoring\\n' > /omd/sites/$site/var/lib/sentinel.dat && printf 'SENTINEL_T023=$distro localdata\\n' > /omd/sites/$site/local/sentinel.txt\" || exit 1
-    " >/dev/null
-    # validate + record the identity + requested values + baseline image
-    # id (the .meta is the scenario's single source of truth)
-    local metaout
-    metaout=$(v_vol_probe "$d" "u=\$(stat -c %u /w); g=\$(stat -c %g /w/etc); [ \"\$u\" = $u ] || exit 1; [ \"\$g\" = $g ] || exit 1; for f in /w/etc/omd/sentinel.conf /w/var/lib/sentinel.dat /w/local/sentinel.txt; do grep -q 'SENTINEL_T023=$distro' \"\$f\" || exit 1; done; grep -q CONFIG_ADMIN_MAIL /w/etc/omd/site.conf || exit 1; grep -q omdadmin /w/etc/htpasswd || exit 1; [ -L /w/version ] || exit 1; echo ok")
-    [ -n "$metaout" ] || { echo "fx_real_legacy_volume: creation failed (no valid tree) for $site" >&2; return 1; }
-    {
-        echo "image=$oldimgid"
-        echo "site=$site"
-        echo "pw=$pw"
-        echo "mail=$mail"
-        echo "uid=$u"
-        echo "gid=$g"
-    } >"$meta"
-    echo "$d"
-}
-
-# S6e: LEGACY volume (D6 row 3b) - complete OMD tree, NO markers
-fx_legacy_volume() { # fx_legacy_volume <site> [uid] [gid]
-    local site=$1 uid=${2:-$FIX_UID} gid=${3:-$FIX_GID}
-    local d="$FIXDIR/s6e-$site"
-    fx_root_reset "$d"
-    _fx_site_tree "$uid" "$gid" "$d"
-    echo "$d"
-}
-
-# S6f: pre-marker INCOMPLETE tree (D6 row 3c) - legacy invariants minus
-# site.conf (root-side delete: the tree is site-owned after _fx_site_tree)
-fx_premarker_incomplete() { # fx_premarker_incomplete <site>
-    local site=$1 d
-    d=$(fx_legacy_volume "$site")
-    v_vol_probe "$d" "rm -f /w/etc/omd/site.conf" >/dev/null
-    echo "$d"
-}
-
-# S6g identity fixtures (round-2 B2):
-# g1: legacy volume whose SITE-OWNED subfolders are group-owned by the
-#     omd-group gid - the inference guard must refuse (ambiguous primary
-#     gid), byte-identical. Keeps the MINIMAL fake tree (debate 60 F5): the
-#     ambiguity guard fatals (entry infer_legacy_identity) BEFORE any omd
-#     call, so the fake version symlink is never consulted.
-# g2: completed volume + init-complete marker, identity file ABSENT -
-#     resume via inference (uid from home owner, gid from a site-owned
-#     subfolder group) + re-record of .omd-labs-site-identity. REAL tree
-#     (the resume path runs `omd enable` - version must be accurate).
-# g3: completed volume + marker + identity file - the RECORDED uid/gid
-#     must be honored (id <site> matches). REAL tree (same reason as g2).
-fx_identity_ambiguous() { # fx_identity_ambiguous <site>
-    local site=$1 d omdgid
-    d=$(fx_legacy_volume "$site")
-    omdgid=$(fx_omd_gid)
-    v_vol_probe "$d" "chgrp -R $omdgid /w/etc /w/var /w/local" >/dev/null
-    echo "$d"
-}
-
 fx_identity_lost() { # fx_identity_lost <site>
     local site=$1
     local d="$FIXDIR/s6g2-$site"
@@ -565,14 +395,10 @@ fx_identity_malformed() { # fx_identity_malformed <site>
     echo "$d"
 }
 
-# S6g8 (T026, codex 75 N1): STALE in-progress marker on a persisted volume
-# (init-complete present + in-progress present, identity LOST) - the entry
-# must resume (inference + re-record) and REMOVE the stale marker only after
-# validation. The collision half (marker RETAINED on fail-fast) is the g5
-# pattern with the marker - exercised by the standalone matrix F3b.
+# A completed current site with a stale in-progress marker.
 fx_persisted_stale_marker() { # fx_persisted_stale_marker <site>
     local site=$1 d
-    d=$(fx_identity_lost "$site")
+    d=$(fx_identity_recorded "$site" "$FIX_UID" "$FIX_GID")
     v_vol_probe "$d" "touch /w/.omd-labs-init-inprogress" >/dev/null
     echo "$d"
 }

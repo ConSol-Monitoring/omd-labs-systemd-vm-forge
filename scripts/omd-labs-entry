@@ -11,7 +11,7 @@
 #     fail - before systemd exists, nothing is started);
 #   - reconciles the mount at /omd/sites/$SITE_NAME per the D6 state matrix
 #     (absent/empty => create; persisted => resume; interrupted-init =>
-#     recovery; legacy complete => adopt; legacy incomplete => failure;
+#     recovery; populated without markers => failure;
 #     not-writable => failure) - every long-running child under a bounded
 #     `timeout` capped by the REMAINING bootstrap budget (D3 layer i, N2:
 #     the whole bootstrap cannot exceed 120 s from the t=0 epoch under any
@@ -36,7 +36,7 @@ BOOTSTRAP_BUDGET=120   # D3 layer i / D1 step 8: end-to-end pre-init bound
 
 SITE_ACTIVE=0
 SITE_NAME=""
-SITE_STATE=""          # created-fresh | persisted | recovered | adopted | none
+SITE_STATE=""          # created-fresh | persisted | recovered | none
 SITE_CUSTOM_APPLIED=0  # D9: 1 when the T026 customization was applied (row 1/3a)
 SITE_CUSTOM_SUMMARY="" # D9: the effective-customization summary line (FR-010)
 
@@ -143,7 +143,7 @@ alloc_identity() { # prints "uid gid"
 
 # NOTE: assigned in main AFTER site_resolve (the site path depends on the
 # resolved name). The empty defaults below are never used: every consumer
-# (site_mount, create_site, adopt_site, rollback, infer_legacy_identity,
+# (site_mount, create_site, rollback,
 # recover_interrupted) runs only on the SITE_ACTIVE=1 path.
 SITE_DIR=""
 INPROG=""
@@ -179,44 +179,8 @@ rollback() {
     if [ "$ROLLBACK_CREATED_GROUP" = "1" ] && getent group "${SITE_NAME}" >/dev/null 2>&1; then
         groupdel "${SITE_NAME}" 2>/dev/null || true
     fi
-    # (T027, codex 81 BLOCKER) RETAIN the in-progress marker AND the
-    # identity file on a failed first creation - they are the durable
-    # PROVENANCE that a first creation was interrupted (FR-009 / US3
-    # scenario 6). The retry must classify row 3a RECOVERY
-    # (recover_interrupted: idempotent completion + re-apply of the
-    # CORRECTED customization + the completion-marker commit), NOT row 3b
-    # ADOPT (which would start the partially-configured site as if it were
-    # complete, ignore the corrected input, and then write the
-    # init-complete marker - silently committing the partial state).
-    # (The pre-T027 behavior deleted both here per codex 75 B3's rationale
-    # "else the retry would be misclassified ADOPT" - that rationale was
-    # WRONG: ADOPT is exactly the forbidden outcome; codex 81 corrects the
-    # history: preserving failed-initialization provenance is essential.)
-    # The marker file only ever exists when WE wrote it (row 1 only); the
-    # resume path's stale-marker removal (:211) is unaffected (a persisted
-    # volume + a stray in-progress marker is still cleaned after
-    # validation, as before).
-}
+    # Retain the identity and in-progress marker for the next recovery.
 
-# the OMD invariants for a completed tree (C7 user_verify, omd.py:480-508 -
-# the row 3b/3c classification): non-root numeric owner, version symlink,
-# etc/omd/site.conf present.
-# (M3, codex 99) the version link must EXIST as a symlink, not RESOLVE: a
-# site created by an OLDER image carries a version link whose target
-# (/omd/versions/<old>) is absent from the NEW image - that site is in OMD's
-# "needs to be updated" state (EMPIRICAL: omd status => "This site needs to be
-# updated with: omd update"), NOT an incomplete tree. The cross-version case
-# is classified COMPLETE (migratable via omd update in restore_registration);
-# only a genuinely ABSENT version link is a row-3c missing part.
-odm_tree_complete() { # odm_tree_complete <dir>
-    local d=$1 owner
-    [ -d "$d/etc/omd" ] || return 1
-    [ -f "$d/etc/omd/site.conf" ] || return 1
-    [ -L "$d/version" ] || return 1
-    owner=$(stat -c %u "$d")
-    [ "$owner" != "0" ] || return 1
-    case "$owner" in *[!0-9]*|'') return 1;; esac
-    return 0
 }
 
 # ---- (T015) the site path: validate the name (C6, FR-007) --------------------
@@ -250,6 +214,10 @@ site_mount() {
         fi
     fi
 
+    if { [ -f "$COMPLETE" ] || [ -f "$INPROG" ]; } && [ ! -f "$IDENTITY" ]; then
+        fatal "FATAL: ${SITE_DIR} has an initialization marker but no .omd-labs-site-identity; refusing to start. Restore the identity file from a backup."
+    fi
+
     if [ -f "$COMPLETE" ]; then
         # row 2 - persisted: resume. Never reset, never re-create, never
         # re-customize. (F2, codex 61: the stale in-progress marker is
@@ -267,7 +235,7 @@ site_mount() {
         fi
         # FR-012: a persisted site keeps its STORED configuration - supplied
         # inputs are NOT applied (the deterministic notice; main-shell
-        # resolution, see adopt_site)
+        # resolution in the main shell)
         if [ -n "$EFF_SETTINGS" ]; then
             # FR-012 deterministic notice (lowercase "not applied" - the
             # contract string the verification suite asserts case-sensitively)
@@ -285,28 +253,16 @@ site_mount() {
     fi
 
     local nfiles
-    nfiles=$(ls -A "$SITE_DIR" 2>/dev/null | wc -l)
-    if [ "$nfiles" -eq 0 ]; then
+    nfiles=$(find "$SITE_DIR" -mindepth 1 -maxdepth 1 ! -name .omd-labs-site-identity -print | wc -l)
+    if [ "$nfiles" -eq 0 ] && { [ ! -e "$IDENTITY" ] || [ -f "$IDENTITY" ]; }; then
         # row 1 - absent/empty: CREATE
         SITE_STATE=created-fresh
         create_site
         return 0
     fi
 
-    # populated, NO markers: legacy/pre-marker volume - classify (3b/3c)
-    if odm_tree_complete "$SITE_DIR"; then
-        # row 3b - ADOPT a legacy/pre-marker site
-        SITE_STATE=adopted
-        adopt_site
-        return 0
-    fi
+    fatal "FATAL: ${SITE_DIR} is populated but has no initialization marker; refusing to start. Use an empty directory or a volume created by this project."
 
-    # row 3c - incomplete tree: actionable failure, never adopted/started
-    local missing=""
-    [ -f "${SITE_DIR}/etc/omd/site.conf" ] || missing="${missing} etc/omd/site.conf"
-    [ -e "${SITE_DIR}/version" ] || missing="${missing} version(symlink)"
-    [ -d "${SITE_DIR}/etc/omd" ] || missing="${missing} etc/omd/"
-    fatal "FATAL: ${SITE_DIR} is populated but NOT a complete OMD site (missing:${missing})." "FATAL: refusing to adopt/start an incomplete site - remedy: remove the partial data and re-run, or supply a complete site volume."
 }
 
 # the D6 row-1 pre-steps (C7: plain omd create refuses on ANY existing tree;
@@ -315,7 +271,7 @@ create_site() {
     echo "omd-labs-entry: creating site ${SITE_NAME} (row 1)"
     # (T026, codex 75 B3) the effective settings are parsed+validated BEFORE
     # the FIRST mutation (the touch "$INPROG" below): an invalid settings
-    # line must fail the start with NOTHING written - the resume/adopt/
+    # line must fail the start with NOTHING written - the resume/
     # recovery paths do exactly this (settings-first), and the fresh path
     # must hold the same no-mutation guarantee (the identity file + the
     # in-progress marker would otherwise be written before the settings
@@ -326,7 +282,6 @@ create_site() {
     # context; the input is static for the boot unless the operator swaps
     # the bind mount mid-boot, which is out of contract).
     site_effective_settings
-    trap 'rc=$?; [ "$rc" -ne 0 ] && rollback; exit "$rc"' EXIT
     # (M1, codex 99) collision pre-check BEFORE any mutation: if a user OR a
     # group named SITE_NAME already exists, `groupadd`/`useradd` below would
     # fail mid-way and the EXIT-trap rollback would then try to delete the
@@ -341,22 +296,21 @@ create_site() {
     if getent group "${SITE_NAME}" >/dev/null 2>&1; then
         fatal "FATAL: a group named '${SITE_NAME}' already exists (gid $(getent group "${SITE_NAME}" | cut -d: -f3)) - the site name collides with an existing group; refusing (no mutation). Remedy: choose a different SITENAME or remove the group."
     fi
+    # Rollback only from here on: a collision fatal above created nothing.
+    trap 'rc=$?; [ "$rc" -ne 0 ] && rollback; exit "$rc"' EXIT
     # (i) deterministic identity allocation. Per-artifact rollback ledger
     # (M1, codex 99): each flag is set ONLY after its own creation succeeds,
     # so a rollback never claims to have created - and never deletes - an
     # artifact that pre-existed or was not created.
     local ident uid gid
     ROLLBACK_CREATED_GROUP=0 ROLLBACK_CREATED_USER=0
-    # the in-progress marker BEFORE any mutation work (D1 step 5):
-    # the very first mutation below (groupadd) is already recorded
-    touch "$INPROG"
     ident=$(alloc_identity)
     uid=${ident% *}; gid=${ident#* }
+    printf 'uid=%s gid=%s\n' "$uid" "$gid" > "$IDENTITY"
+    chown "$uid:$gid" "$IDENTITY"
+    touch "$INPROG"
     groupadd -g "$gid" "${SITE_NAME}" && ROLLBACK_CREATED_GROUP=1
     useradd -u "$uid" -g "${SITE_NAME}" -G omd -d "${SITE_DIR}" -s /bin/bash "${SITE_NAME}" && ROLLBACK_CREATED_USER=1
-    # the identity file - written as soon as the account exists (D6 row 1)
-    printf 'uid=%s gid=%s\n' "$uid" "$gid" > "$IDENTITY"
-    chown "${SITE_NAME}:${SITE_NAME}" "$IDENTITY"
 
     # (ii) the apache group membership (omd create --reuse needs it)
     usermod -aG "${SITE_NAME}" "$APACHE_USER"
@@ -364,7 +318,7 @@ create_site() {
     # (iii) the tmpfs fstab line - the OMD-canonical form (omd.py
     # add_to_fstab): REALPATH mount point (/omd is a symlink to /opt/omd)
     # and the uid/gid options; the presence check matches the site-specific
-    # uid=<site>, so any correct form (legacy /omd path or canonical
+    # uid=<site>, so any correct form (/omd path or canonical
     # /opt/omd path) satisfies fstab_verify
     if ! grep -q "uid=${SITE_NAME}," /etc/fstab 2>/dev/null; then
         echo "tmpfs  /opt/omd/sites/${SITE_NAME}/tmp tmpfs noauto,user,mode=755,uid=${SITE_NAME},gid=${SITE_NAME} 0 0" >> /etc/fstab
@@ -408,21 +362,21 @@ create_site() {
 
 # (T026, codex 75 B1/B4) identity validation - the SINGLE gate every path
 # must pass BEFORE any write/mutation (the F2 no-mutation guarantee).
-# The volume-RECORDED identity (or the computed inference) is data: a
+# The volume-recorded identity is data: a
 # malformed/corrupt/malicious file must fail the start, never poison the
 # account tools (useradd -u '' -u 0 are rejected by shadow-utils, but only
 # AFTER this function's writes have happened - so the check comes FIRST).
 # Accepts exactly one line "uid=<digits> gid=<digits>" (the writers'
-# printf format); the file is optional (absence = inference).
+# printf format); the identity file is required.
 # rc 0: VALID_UID/VALID_GID set. rc 1: fatal already raised.
 validate_identity() { # validate_identity <uid> <gid>
     local uid=$1 gid=$2
     case "$uid" in ''|*[!0-9]*)
-        fatal "FATAL: malformed recorded identity (uid='${uid}') for site ${SITE_NAME} - the value must be a non-empty integer. No mutation. Remedy: fix or remove .omd-labs-site-identity."
+        fatal "FATAL: malformed recorded identity (uid='${uid}') for site ${SITE_NAME} - the value must be a non-empty integer. No mutation. Remedy: restore .omd-labs-site-identity from a backup."
         ;;
     esac
     case "$gid" in ''|*[!0-9]*)
-        fatal "FATAL: malformed recorded identity (gid='${gid}') for site ${SITE_NAME} - the value must be a non-empty integer. No mutation. Remedy: fix or remove .omd-labs-site-identity."
+        fatal "FATAL: malformed recorded identity (gid='${gid}') for site ${SITE_NAME} - the value must be a non-empty integer. No mutation. Remedy: restore .omd-labs-site-identity from a backup."
         ;;
     esac
     # (M5, codex 99) range-check WITHOUT fixed-width arithmetic: the old
@@ -478,24 +432,18 @@ migrate_site_version() { # migrate_site_version - no-op unless the version is fo
 }
 
 # the D6 row-2 registration restore (C8): the site account is absent in the
-# fresh image - restore it from the recorded identity (or infer it for a
-# legacy volume), then omd enable (re-registers the apache include).
+# fresh image - restore it from the recorded identity, then omd enable.
 restore_registration() {
     # (T026, codex 75 B2) an EXISTING same-name account is NOT trusted
     # blindly: its UID / primary GID / home must MATCH the volume identity
-    # (the recorded file, or the inference for a legacy volume). A mismatch
+    # (the recorded file). A mismatch
     # is a fatal, no mutation - the alternative (proceeding into chown/
     # start with a foreign account) would silently rebind the volume's data
-    # to the wrong numerics. The inference is computed-only here.
+    # to the wrong numerics.
     if id "${SITE_NAME}" >/dev/null 2>&1; then
         local uid gid
-        if [ -f "$IDENTITY" ]; then
-            uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
-            gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
-        else
-            infer_legacy_identity
-            uid=${uid_var:-}; gid=${gid_var:-}
-        fi
+        uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
+        gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
         validate_identity "$uid" "$gid"
         local auid agid ahome
         auid=$(id -u "${SITE_NAME}"); agid=$(id -g "${SITE_NAME}")
@@ -507,21 +455,10 @@ restore_registration() {
         return 0
     fi
     local uid gid
-    if [ -f "$IDENTITY" ]; then
-        # the RECORDED identity is authoritative (D6 row 2); the file is a
-        # single line: "uid=<u> gid=<g>" (the writers' printf format)
-        uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
-        gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
-        echo "omd-labs-entry: restoring registration from recorded identity (uid=${uid} gid=${gid})"
-    else
-        # legacy volume (no identity file): infer + guard (B2)
-        # COMPUTE-ONLY (F2, codex 61): the file is recorded by this function
-        # BELOW, only after the occupied-uid/gid validation has passed - a
-        # fail-fast must not have written to the volume
-        infer_legacy_identity
-        uid=${uid_var}; gid=${gid_var}
-    fi
-    # (T026, codex 75 B1) the recorded/inferred values are DATA - validate
+    uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
+    gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
+    echo "omd-labs-entry: restoring registration from recorded identity (uid=${uid} gid=${gid})"
+    # (T026, codex 75 B1) the recorded values are DATA - validate
     # their syntax FIRST (a malformed value must not reach the account
     # tools or the identity-file write below)
     validate_identity "$uid" "$gid"
@@ -534,7 +471,7 @@ restore_registration() {
         fatal "FATAL: uid ${uid} already exists (account '${SITE_NAME}' missing but numerics taken) - manual identity fix required; no mutation"
     fi
     # F2 (codex 61): the useradd group must EXIST BY NAME - a numeric
-    # recorded/inferred gid can carry a FOREIGN group name (or be absent).
+    # recorded gid can carry a FOREIGN group name (or be absent).
     # The foreign-name check is VALIDATION (fatal) and must run BEFORE any
     # write (even the identity file) so a fail-fast leaves the volume
     # untouched.
@@ -561,11 +498,6 @@ restore_registration() {
         existing_ggid=$(getent group "${SITE_NAME}" | cut -d: -f3 || true)
         [ "$existing_ggid" = "$gid" ] || fatal "FATAL: a group named '${SITE_NAME}' already exists at gid ${existing_ggid} (the recorded identity requests gid ${gid}) - refusing (no mutation). Remedy: groupdel/rename the existing group or fix the recorded identity."
     fi
-    # ALL validation passed - the identity file is written now (the single
-    # write point for the inference/lost-identity case; the recorded case
-    # re-writes it with identical content, idempotent)
-    printf 'uid=%s gid=%s\n' "$uid" "$gid" > "$IDENTITY"
-    chown "$uid:$gid" "$IDENTITY" 2>/dev/null || true
     # the group (absent - validated free above) is created with the SITE
     # NAME at the numeric gid; the home dir's group stays the omd group
     # (chown below), so this never clobbers the site:omd invariant
@@ -577,7 +509,7 @@ restore_registration() {
     # the OMD-canonical tmpfs line (omd.py add_to_fstab): the REALPATH mount
     # point (/omd is a symlink to /opt/omd) and the uid/gid options - the
     # presence check matches the site-specific uid=<site>, so any correct
-    # form (legacy /omd path or canonical /opt/omd path) satisfies it
+    # form (/omd path or canonical /opt/omd path) satisfies it
     if ! grep -q "uid=${SITE_NAME}," /etc/fstab 2>/dev/null; then
         echo "tmpfs  /opt/omd/sites/${SITE_NAME}/tmp tmpfs noauto,user,mode=755,uid=${SITE_NAME},gid=${SITE_NAME} 0 0" >> /etc/fstab
     fi
@@ -591,62 +523,6 @@ restore_registration() {
     echo "omd-labs-entry: registration restored for ${SITE_NAME} (uid=${uid} gid=${gid})"
 }
 
-# the D6 row 2/3b legacy inference (B2): uid from the home owner, primary gid
-# from a site-owned subfolder's group; the inferred gid must NOT equal the
-# omd group's gid (the home group is always omd - ambiguous otherwise).
-# COMPUTE-ONLY (F2, codex 61): the identity file is written by the CALLERS
-# (restore_registration / recover_interrupted) AFTER all validation - a
-# fail-fast (occupied uid/gid, ambiguity) must not have mutated the volume.
-infer_legacy_identity() {
-    local uid gid
-    uid=$(stat -c %u "$SITE_DIR")
-    # the inferred primary gid comes from a site-owned subfolder's group
-    # (the home dir's own group is the omd group, never the primary)
-    gid=$(stat -c %g "${SITE_DIR}/etc" 2>/dev/null) || gid=$(stat -c %g "${SITE_DIR}/var" 2>/dev/null) || gid=""
-    if [ -z "$gid" ]; then
-        fatal "FATAL: cannot infer the site's primary gid from ${SITE_DIR} (no site-owned subfolder readable)"
-    fi
-    # the guard: the inferred primary gid must not equal the omd group's gid
-    local omdgid
-    omdgid=$(getent group omd | cut -d: -f3 || echo "")
-    if [ -n "$omdgid" ] && [ "$gid" = "$omdgid" ]; then
-        fatal "FATAL: inferred identity is AMBIGUOUS - the site subfolders' group (${gid}) equals the omd group's gid; the primary gid cannot be determined. Refusing (no mutation). Remedy: run the site once from its original image or set the identity manually."
-    fi
-    echo "omd-labs-entry: inferred legacy identity uid=${uid} gid=${gid} (from home owner + subfolder group)"
-    uid_var=$uid gid_var=$gid
-}
-
-# the D6 row 3b ADOPT (B3): the stored site.conf is authoritative - NO
-# customization applied; the init-complete marker is written DIRECTLY
-# (leaves the no-marker class).
-adopt_site() {
-    # (T026, codex 75 N3) the effective settings are parsed+validated ONCE,
-    # before ANY mutation below: restore_registration creates a group and
-    # writes the identity file, touch "$COMPLETE" commits the marker - a
-    # second parse after those writes could see a CHANGED bind-mounted
-    # input file and fatal after the commit (a volume that left the
-    # no-marker class without a valid outcome).
-    site_effective_settings
-    restore_registration
-    touch "$COMPLETE"
-    chown "${SITE_NAME}:omd" "$COMPLETE" 2>/dev/null || true
-    # contract banner (codex 64): "adoptED existing site" - the SUCCESS
-    # banner is logged AFTER the validation/registration it reports on
-    # (codex 75 N3: a banner before its own validation is not a success
-    # banner)
-    echo "omd-labs-entry: adopted existing site ${SITE_NAME} (no init marker - legacy/pre-marker volume)"
-    # FR-012: if customization inputs were supplied, they are NOT applied
-    # to an adopted site - the deterministic notice, from the PRE-MUTATION
-    # parse above. (Resolved in the MAIN shell via the EFF_SETTINGS global
-    # - a $(site_effective_settings) subshell would swallow the invalid-line
-    # fatal and continue.)
-    if [ -n "$EFF_SETTINGS" ]; then
-        # FR-012 deterministic notice (lowercase "not applied" - the
-        # contract string the verification suite asserts case-sensitively)
-        echo "omd-labs-entry: NOTICE - customization inputs were supplied but not applied: site ${SITE_NAME} is an adopted/persisted volume - its stored configuration is authoritative (FR-012)"
-    fi
-}
-
 # ---- (T017) D6 row 3a: interrupted-creation recovery -------------------------
 recover_interrupted() {
     echo "omd-labs-entry: recovering interrupted first creation of ${SITE_NAME} (in-progress marker present)"
@@ -657,15 +533,8 @@ recover_interrupted() {
     # below creates a group - the F2 guarantee is that no fail-fast leaves
     # the volume mutated
     site_effective_settings
-    # the identity (recorded at creation) - or infer it if lost
-    if [ -f "$IDENTITY" ]; then
-        # single line: "uid=<u> gid=<g>" (the writers' printf format)
-        uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
-        gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
-    else
-        infer_legacy_identity
-        uid=${uid_var:-}; gid=${gid_var:-}
-    fi
+    uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
+    gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
     # (i) the account - idempotent
     if id "${SITE_NAME}" >/dev/null 2>&1; then
         # (T026, codex 75 B2) an existing same-name account must MATCH the
@@ -708,15 +577,6 @@ recover_interrupted() {
         fi
         useradd -u "$uid" -g "${SITE_NAME}" -G omd -d "${SITE_DIR}" -s /bin/bash "${SITE_NAME}"
     fi
-    # F2 (codex 61): the identity file is recorded AFTER the account step
-    # succeeded (validation passed) - a fail-fast must not have written to
-    # the volume. (Inferred identities are compute-only now - this is the
-    # single write point for the inference/lost-identity case.)
-    if [ ! -f "$IDENTITY" ]; then
-        printf 'uid=%s gid=%s\n' "$uid" "$gid" > "$IDENTITY"
-        chown "${SITE_NAME}:${SITE_NAME}" "$IDENTITY" 2>/dev/null || true
-        echo "omd-labs-entry: recovery: identity recorded (uid=${uid} gid=${gid})"
-    fi
     # (ii) the apache group membership - idempotent
     if ! id -nG "${SITE_NAME}" | tr ' ' '\n' | grep -qx "$APACHE_USER"; then
         usermod -aG "${SITE_NAME}" "$APACHE_USER"
@@ -725,7 +585,7 @@ recover_interrupted() {
     # the OMD-canonical tmpfs line (omd.py add_to_fstab): the REALPATH mount
     # point (/omd is a symlink to /opt/omd) and the uid/gid options - the
     # presence check matches the site-specific uid=<site>, so any correct
-    # form (legacy /omd path or canonical /opt/omd path) satisfies it
+    # form (/omd path or canonical /opt/omd path) satisfies it
     if ! grep -q "uid=${SITE_NAME}," /etc/fstab 2>/dev/null; then
         echo "tmpfs  /opt/omd/sites/${SITE_NAME}/tmp tmpfs noauto,user,mode=755,uid=${SITE_NAME},gid=${SITE_NAME} 0 0" >> /etc/fstab
     fi
@@ -768,7 +628,7 @@ recover_interrupted() {
 # Channels: (a) the mounted file /etc/omd-labs/site-settings.conf
 # (key=value, # comments) and (b) OMDCFG_<KEY> env vars; ENV WINS per key.
 # Scope: applied ONLY on the (re)creation paths (row 1 create / row 3a
-# recovery). Persisted (row 2) and adopted (row 3b) sites: the stored
+# recovery). Persisted sites: the stored
 # configuration is authoritative - inputs are NOT applied (the FR-012
 # notice is emitted at those paths).
 #

@@ -18,8 +18,7 @@ S9_SCENARIOS=s1 bash verify/run.sh s9 rocky harness-foundation
 Replace `harness-foundation` with the tag under test. The runner selects
 `local/omd-labs-systemd-vm-<distro>:<tag>`; base scenarios also require the matching
 `local/omd-labs-systemd-vm-base-<distro>:<tag>`. With no tag, the current branch is
-used (`master` maps to `nightly`). S6 legacy adoption additionally requires the
-retained `local/omd-labs-{rocky,debian}:baseline-red` images.
+used (`master` maps to `nightly`).
 
 S9 defaults to S1–S8 (including S3b) on both distros. Its distro argument names the
 request; it always runs both Rocky and Debian. Either child's failure fails parity.
@@ -49,30 +48,7 @@ For an override, create the destination directory first. The `.lock` sidecar bel
 to result appends, independently of scenario locking. Local ignored output is raw
 evidence, not a durable archive or a passing matrix summary. Preserve identified
 source/harness revisions, image IDs, platform and complete assertion outcomes when
-retaining evidence. Historical tracked records remain in [results.md](results.md).
-
-## Legacy fixture inputs
-
-The current preflight uses these retained artifacts, described in the
-[historical baseline](baseline.md):
-
-- `local/omd-labs-rocky:baseline-red`:
-  `sha256:aad817148d4765f55e56aedb0231b936f5ffa70a6f057461a5165c27fd2d0002`
-- `local/omd-labs-debian:baseline-red`:
-  `sha256:845d9e740a577e6c71573b144b731e9b8b620fffd3b62b583ab2c4719bb99527`
-
-Check each tag with `podman image inspect -f '{{.Id}}' <image>`. These IDs identify
-the retained historical image inputs. If they are unavailable, restore a retained
-artifact or execute and verify a pinned historical reconstruction before accepting
-legacy coverage.
-
-The volume recipe is `fx_real_legacy_volume` in [fixtures.sh](fixtures.sh), recorded
-at source revision `660baa59353958b39b09d871c31562998effcc30` (fixture-file SHA-256
-`78ecb5402dbd747502ccc5f1507b1065d3de14704d91b79451bba47a0f48b4ad`). It runs
-the retained image's OMD tools to create the site with explicit uid/gid, reset its
-configuration, set the fixture web credential/admin mail and seed three persistent
-sentinels. The preflight checks those values and the absence of bootstrap markers
-in fresh volumes. S6 `e` and `e-inputs` then test adoption and input authority.
+retaining evidence. A current results index is in [results.md](results.md).
 
 ## Fault fixtures
 

@@ -37,32 +37,13 @@ function pkgName() {
   esac
 }
 
-function repoVersion() {
-  if [ "x$1" == "xlatest" ] || [[ "x$1" =~ [0-9].[0-9]{2} ]]; then
-    echo "stable"
-  else
-    echo "testing"
-  fi
-}
-
 function normalize_omd_units() {
-  # An older image may still have the project controller enabled. Disable it
-  # before restoring the package service so both do not start on the next boot.
-  if [ -f /usr/lib/systemd/system/omd-site.service ] &&
-     grep -Fq 'ExecStart=/usr/local/bin/omd-site-start' /usr/lib/systemd/system/omd-site.service; then
-    systemctl disable omd-site.service
-  fi
-  # Remove the old project's alias without changing the package unit.
-  if [ -L /etc/systemd/system/omd.service ] &&
-     [ "$(readlink -f /etc/systemd/system/omd.service)" = /usr/lib/systemd/system/omd-site.service ]; then
-    rm /etc/systemd/system/omd.service
-  fi
-
   case $1 in
     rocky)  units='sshd.service crond.service httpd.service';;
     debian) units='ssh.service cron.service apache2.service';;
     *) { echo "$1: Unknown OS type!"; exit 1; }
   esac
+  systemctl unmask omd.service
   systemctl enable omd.service omd-ready.service $units
   # A live installation may already have a running system database. Disabling
   # it changes the next boot without interrupting that existing service.
@@ -82,18 +63,7 @@ function normalize_omd_units() {
 function install_omd_rocky() {
   VERSION=$1
   PACKAGENAME=`pkgName $VERSION`
-  REPOVERSION=`repoVersion $VERSION`
 
-  # Stage 2 base images already carry the lab channel repo. Its .repo file is
-  # %config(noreplace), so RPM preserves stale local edits during reinstall.
-  # Download first so a failed refresh does not remove the existing definition.
-  REPO_RPM=$(mktemp --suffix=.rpm)
-  trap 'rm -f "$REPO_RPM"' EXIT
-  curl -fsS -o "$REPO_RPM" "https://labs.consol.de/repo/${REPOVERSION}/rhel10/x86_64/labs-consol-${REPOVERSION}.rhel10.noarch.rpm"
-  rm -f "/etc/yum.repos.d/labs-consol-${REPOVERSION}.repo"
-  rpm -Uvh --replacepkgs "$REPO_RPM"
-  rm -f "$REPO_RPM"
-  trap - EXIT
   # -y: non-interactive, symmetric with install_common.sh's `dnf -y update`.
   # A bare `yum update` prompts "Is this ok [y/N]:" whenever a baseos
   # point release landed in the mirror between the base stage's update pass
@@ -108,15 +78,8 @@ function install_omd_rocky() {
 function install_omd_debian() {
   VERSION=$1
   PACKAGENAME=`pkgName $VERSION`
-  REPOVERSION=`repoVersion $VERSION`
 
   export DEBIAN_FRONTEND=noninteractive
-  KEY_FILE=/etc/apt/trusted.gpg.d/monitoring-repo-consol-de-gpg-2026.asc
-  # Older bases may have stale repository metadata or key material. Refresh
-  # both before resolving the selected channel; keep the same scoped trust
-  # form used by the base image's stable/testing definitions.
-  curl -fsS "https://labs.consol.de/repo/stable/monitoring-repo-consol-de-gpg-2026.asc" -o "$KEY_FILE"
-  echo "deb [signed-by=$KEY_FILE] http://labs.consol.de/repo/${REPOVERSION}/debian $(lsb_release -cs) main" > /etc/apt/sources.list.d/labs-consol-${REPOVERSION}.list
   apt-get update
   apt-get install -y ${PACKAGENAME}
   # Debian's default Exim listener includes ::1, while this image disables
@@ -127,7 +90,10 @@ function install_omd_debian() {
   fi
   apt-get clean
 
-  rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+  rm -rf /var/lib/apt/lists/*
+  if [ ! -d /run/systemd/system ]; then
+    rm -rf /tmp/* /var/tmp/*
+  fi
 }
 
 

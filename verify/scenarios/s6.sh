@@ -1,17 +1,5 @@
 #!/usr/bin/env bash
-# S6 - Customization failure + persisted/adopted notice + interrupted-init +
-#      legacy adoption (US5 sc3/sc4; FR-009/FR-011/FR-012)
-# Sub-items: a, b (invalid key/value + the retry half: a retry with
-# corrected input must RECOVER (row 3a, re-apply the corrected settings),
-# never ADOPT (T027 BLOCKER fix, codex 81); incl. the (c) multi-setting
-# partial-application failure case), d (interrupted-creation matrix),
-# f (pre-marker incomplete), g (identity fixtures g1-g3 + T026 N1: g4/g5
-#   occupied uid/gid on resume AND adopt, g6 stale in-progress marker on a
-#   persisted volume, g7 malformed identity, g8 stale-marker + foreign-gid
-#   collision, g9 GID-only foreign collision, g10 inverse collision
-#   (site-named group at a different gid)), e (legacy adoption core, REAL
-#   old-image volume via fx_real_legacy_volume - T023), e-inputs (T2c input
-#   half - FR-012 notice + no-apply, distinct legacy volume).
+# S6 - customization, interrupted creation, and identity validation.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"
 
@@ -21,7 +9,6 @@ S6_IMAGE_PREFIX=${S6_IMAGE_PREFIX:-local/omd-s6}
 
 P=$(v_port s6)          # 18459 for a/b/c
 PD=$(v_port s6d)        # 18460
-PE=$(v_port s6e)        # 18461
 
 v_begin "S6-$SCEN-$DISTRO-$SUBITEM"
 
@@ -81,12 +68,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "a" ] || [ "$SUBITEM" = "b" ]; then
     # entry-fatal file (deterministic) with log fallback via v_fatal
     v_check "(b) fatal reason names key+value" \
         'v_fatal omd-s6b GEARMAN'
-    # (T027 BLOCKER fix, codex 81) the failed first creation must RETAIN
-    # its in-progress provenance (marker + identity) - the retry then
-    # classifies row 3a RECOVERY (idempotent completion + re-apply of the
-    # CORRECTED settings + completion-marker commit), never row 3b ADOPT
-    # (which would start the partial site as complete, ignore the
-    # corrected input, and commit it as persisted).
+    # Preserve provenance so a retry reapplies the corrected settings.
     v_check "(b) failed first creation retained its in-progress provenance (root probe)" \
         'v_vol_ls '"$d6b"' .omd-labs-init-inprogress .omd-labs-site-identity'
     # (b) RETRY with corrected input (T027 acceptance: "a retry with
@@ -102,21 +84,17 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "a" ] || [ "$SUBITEM" = "b" ]; then
         'set +e; l=$($RUNTIME logs omd-s6b-re 2>/dev/null | head -300); n1=$(echo "$l" | grep -c "recovering interrupted first creation of badval"); n2=$(echo "$l" | grep -c "recovery complete - resumed existing site badval"); [ "$n1" -ge 1 ] && [ "$n2" -ge 1 ]'
     v_check "(b) retry log: the corrected input WAS applied (customization applied: MOD_GEARMAN=on)" \
         'set +e; l=$($RUNTIME logs omd-s6b-re 2>/dev/null | head -300); n=$(echo "$l" | grep -c "customization applied: MOD_GEARMAN=on"); [ "$n" -ge 1 ]'
-    # THE assertion the BLOCKER broke (pre-fix the adopt stored off): the
+    # Verify that the
     # CORRECTED value is what is stored (omd show prints the stored value
     # on one clean line - grep -qx is exact).
     v_check "(b) retry stored MOD_GEARMAN = on (the corrected value - not the pre-fail off)" \
         "$RUNTIME exec omd-s6b-re runuser -u badval -- omd config show MOD_GEARMAN | grep -qx on"
-    # the retry must NOT have taken the adopt branch (a non-empty capture
-    # is required for the negative to be meaningful - N2 convention)
-    v_check "(b) retry log carries NO adoption banner (recovery, not adopt - capture non-empty)" \
-        'set +e; l=$($RUNTIME logs omd-s6b-re 2>/dev/null | head -300); [ -n "$l" ] || { echo EMPTY-LOG; exit 1; }; n=$(echo "$l" | grep -c "adopted existing site badval"); [ "$n" -eq 0 ]'
     v_teardown omd-s6b-re
     # (teardown the failed b BEFORE the a retry - both use port $P; the
     # retry containers must not fight the failed one over the host port)
     v_teardown omd-s6b
     # (a) RETRY with corrected input (same volume shape - the provenance
-    # marker present -> row 3a RECOVERY, NOT adopt). The corrected input
+    # marker present -> row 3a RECOVERY). The corrected input
     # is a VALID key/value pair; recovery re-applies it before commit.
     v_check "(a) failed first creation retained its in-progress provenance (root probe)" \
         'v_vol_ls '"$d6a"' .omd-labs-init-inprogress .omd-labs-site-identity'
@@ -128,8 +106,6 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "a" ] || [ "$SUBITEM" = "b" ]; then
         'set +e; l=$($RUNTIME logs omd-s6a-re 2>/dev/null | head -300); n1=$(echo "$l" | grep -c "recovering interrupted first creation of badcfg"); n2=$(echo "$l" | grep -c "customization applied: MOD_GEARMAN=on"); [ "$n1" -ge 1 ] && [ "$n2" -ge 1 ]'
     v_check "(a) retry stored MOD_GEARMAN = on (the corrected value)" \
         "$RUNTIME exec omd-s6a-re runuser -u badcfg -- omd config show MOD_GEARMAN | grep -qx on"
-    v_check "(a) retry log carries NO adoption banner (recovery, not adopt - capture non-empty)" \
-        'set +e; l=$($RUNTIME logs omd-s6a-re 2>/dev/null | head -300); [ -n "$l" ] || { echo EMPTY-LOG; exit 1; }; n=$(echo "$l" | grep -c "adopted existing site badcfg"); [ "$n" -eq 0 ]'
     v_teardown omd-s6a-re
     # (c) multi-setting PARTIAL-APPLICATION failure (codex 81: "with
     # multiple settings, earlier valid settings can have applied before
@@ -179,8 +155,6 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "a" ] || [ "$SUBITEM" = "b" ]; then
         "$RUNTIME exec omd-s6c-re runuser -u badpart -- omd config show GEARMAND | grep -qx on"
     v_check "(c) retry: the corrected component is up - 4730 listener (capture non-empty first - N2)" \
         "set +e; out=\$($RUNTIME exec omd-s6c-re sh -c 'ss -ltn' 2>/dev/null); [ -n \"\$out\" ] || { echo EMPTY-SS-CAPTURE; exit 1; }; case \$out in *:4730*) exit 0;; esac; exit 1"
-    v_check "(c) retry log carries NO adoption banner (recovery, not adopt - capture non-empty)" \
-        'set +e; l=$($RUNTIME logs omd-s6c-re 2>/dev/null | head -300); [ -n "$l" ] || { echo EMPTY-LOG; exit 1; }; n=$(echo "$l" | grep -c "adopted existing site badpart"); [ "$n" -eq 0 ]'
     v_teardown omd-s6c-re
 fi
 
@@ -325,16 +299,23 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
 fi
 
 if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "f" ]; then
-    # (f) pre-marker INCOMPLETE tree (D6 row 3c)
-    d=$(fx_premarker_incomplete incompsite)
+    d=$(mktemp -d "$FIXDIR/s6-markerless.XXXXXX")
+    echo sentinel > "$d/data"
+    before=$(v_vol_probe "$d" 'stat -c "%u:%g:%a" /w /w/data; sha256sum /w/data')
     cname=omd-s6f
     v_run "$cname" "$IMAGE" "$PD" "" -e SITENAME=incompsite $(v_vol "$d" /omd/sites/incompsite z)
-    if v_wait_exit "$cname" 60 1; then fcode=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else fcode=unknown; fi
-    v_check "(f) incomplete pre-marker tree ? actionable exit 1, never adopted/started (code=$fcode)" \
-        'set +e; [ '"$fcode"' = 1 ]'
-    v_check "(f) data untouched (site.conf still absent, tree unmodified - root probe)" \
-        'v_vol_probe $d "test ! -e /w/etc/omd/site.conf && test ! -e /w/.omd-labs-init-complete"'
+    if v_wait_exit "$cname" 60; then fcode=$(v_exited_code "$cname"); else fcode=unknown; fi
+    after=$(v_vol_probe "$d" 'stat -c "%u:%g:%a" /w /w/data; sha256sum /w/data')
+    v_check "(f) populated markerless volume refused with exit 1" '[ "$fcode" = 1 ] && v_fatal "$cname" "populated but has no initialization marker"'
+    v_check "(f) volume untouched" '[ -n "$before" ] && [ "$before" = "$after" ] && v_vol_probe "$d" "test \"\$(ls -A /w)\" = data"'
     v_teardown "$cname"
+
+    d=$(mktemp -d "$FIXDIR/s6-identity-only.XXXXXX")
+    echo 'uid=1234 gid=1234' > "$d/.omd-labs-site-identity"
+    v_run omd-s6identity "$IMAGE" "$PD" "" -e SITENAME=identonly $(v_vol "$d" /omd/sites/identonly z)
+    v_check "(f) identity-only volume creates a site" 'set +e; rt=$(v_wait_ready omd-s6identity '"$PD"' /identonly/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
+    v_check "(f) identity-only volume reaches completion" 'v_vol_probe "$d" "test -f /w/.omd-labs-init-complete && test -f /w/.omd-labs-site-identity"'
+    v_teardown omd-s6identity
 fi
 
 if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
@@ -347,34 +328,14 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
             | sha256sum | cut -d' ' -f1
     }
 
-    # g1: ambiguous (subfolders group = the image's REAL omd gid) ?
-    # refusal (exit 1, actionable reason) + volume UNCHANGED (content AND
-    # metadata). The guard fatals before any omd call or mutation, so the
-    # minimal fake tree is sufficient here (debate 60 F5).
-    d=$(fx_identity_ambiguous ambig)
-    snap_before=$(g_snap "$d")
-    cname=omd-s6g1
-    v_run "$cname" "$IMAGE" "$PD" "" -e SITENAME=ambig $(v_vol "$d" /omd/sites/ambig z)
-    if v_wait_exit "$cname" 60 1; then g1code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else g1code=unknown; fi
-    snap_after=$(g_snap "$d")
-    v_check "(g1) ambiguous identity ? actionable exit 1 (code=$g1code)" \
-        '[ "$g1code" = "1" ]'
-    v_check "(g1) fatal reason names the ambiguity" \
-        'v_fatal "$cname" "AMBIGUOUS"'
-    v_check "(g1) volume unchanged: content + ownership/mode metadata identical" \
-        '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
-    v_teardown "$cname"
-
-    # g2: identity file LOST on a completed-volume resume ? inference +
-    # re-record. REAL tree (the resume path runs omd enable - the version
-    # link must be accurate, debate 60 F4).
     d=$(fx_identity_lost lostid)
+    snap_before=$(g_snap "$d")
     cname=omd-s6g2
     v_run "$cname" "$IMAGE" "$PD" "" -e SITENAME=lostid $(v_vol "$d" /omd/sites/lostid z)
-    v_check "(g2) lost identity file ? resume via inference, site starts ready" \
-        'set +e; rt=$(v_wait_ready '"$cname"' '"$PD"' /lostid/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
-    v_check "(g2) .omd-labs-site-identity RE-RECORDED with the inferred $FIX_UID/$FIX_GID" \
-        '"$RUNTIME" cp '"$cname"':/omd/sites/lostid/.omd-labs-site-identity - 2>/dev/null | grep -q "^uid='"$FIX_UID"' gid='"$FIX_GID"'"
+    if v_wait_exit "$cname" 60; then g2code=$(v_exited_code "$cname"); else g2code=unknown; fi
+    snap_after=$(g_snap "$d")
+    v_check "(g2) missing identity is refused" '[ "$g2code" = 1 ] && v_fatal "$cname" "has an initialization marker but no .omd-labs-site-identity"'
+    v_check "(g2) missing identity leaves volume untouched" '[ -n "$snap_before" ] && [ "$snap_after" = "$snap_before" ]'
     v_teardown "$cname"
 
     # g3: recorded identity HONORED. REAL tree (same reason as g2).
@@ -419,27 +380,6 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
     v_teardown "$cname"
 
-    # g5 (T026 N1, codex 61): same occupied-uid/gid collision on the ADOPT
-    # path (identity LOST ? inferred from the volume). Ground truth:
-    # /tmp/t026-f2.sh F2b. The adopt writes .omd-labs-init-complete AFTER
-    # restore_registration - on a fail-fast the marker must be ABSENT.
-    d=$(fx_legacy_volume occadp)
-    v_vol_probe "$d" "chown -R $FIX_UID:$FIX_GID /w/etc /w/var /w/local" >/dev/null
-    snap_before=$(g_snap "$d")
-    cname=omd-s6g5
-    v_run "$cname" ${S6_IMAGE_PREFIX}g-occ "$PD" "" -e SITENAME=occadp $(v_vol "$d" /omd/sites/occadp z)
-    if v_wait_exit "$cname" 60 1; then g5code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else g5code=unknown; fi
-    snap_after=$(g_snap "$d")
-    v_check "(g5) occupied uid/gid on adopt ? exit 1 (code=$g5code)" \
-        '[ "$g5code" = "1" ]'
-    v_check "(g5) fatal names the collision (occupied uid / foreign group - F2 validation before any write)" \
-        'set +e; v_fatal '"$cname"' "occupied by a different account" || v_fatal '"$cname"' "belongs to group"'
-    v_check "(g5) no-mutation: volume byte-identical (no identity file, no group)" \
-        '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
-    v_check "(g5) adopt-complete marker ABSENT (adopt wrote nothing before the fatal)" \
-        'v_vol_probe "$d" "test ! -e /w/.omd-labs-init-complete"'
-    v_teardown "$cname"
-
     # g6 (T026 N1, codex 61): STALE in-progress marker on a persisted
     # volume (completed + marker present, identity lost) ? clean resume:
     # the stale marker is removed ONLY after validation passed (ground
@@ -447,13 +387,13 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
     # half (marker RETAINED on fail-fast) is the g4/g5 pattern with a
     # marker - covered by the matrix, not re-asserted here to keep the
     # suite fast.
-    d=$(fx_identity_lost stalemrk)
+    d=$(fx_identity_recorded stalemrk "$FIX_UID" "$FIX_GID")
     v_vol_probe "$d" "touch /w/.omd-labs-init-inprogress" >/dev/null
     v_check "(g6) fixture precondition: stale in-progress marker present on a completed volume (root probe)" \
         'v_vol_probe "$d" "test -e /w/.omd-labs-init-inprogress && test -e /w/.omd-labs-init-complete"'
     cname=omd-s6g6
     v_run "$cname" "$IMAGE" "$PD" "" -e SITENAME=stalemrk $(v_vol "$d" /omd/sites/stalemrk z)
-    v_check "(g6) persisted volume with stale marker ? resume ready (inference + re-record)" \
+    v_check "(g6) persisted volume with stale marker ? resume ready (recorded identity)" \
         'set +e; rt=$(v_wait_ready '"$cname"' '"$PD"' /stalemrk/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
     v_check "(g6) stale in-progress marker REMOVED after validation (root probe)" \
         'v_vol_probe "$d" "test ! -e /w/.omd-labs-init-inprogress"'
@@ -481,18 +421,8 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
     v_teardown "$cname"
 
-    # g8 (T026, codex 75 N1): the STALE-MARKER COLLISION half - the success
-    # half is g6; here the SAME persisted volume (stale in-progress marker
-    # + lost identity) meets a FOREIGN group at the inferred gid: the
-    # fail-fast must RETAIN the marker (it is removed only after validation)
-    # and leave the volume byte-identical. Standalone ground truth: F3b.
+    # g8: a stale marker remains on an identity collision.
     d=$(fx_persisted_stale_marker staled)
-    # the inference must yield the FIX identity's gid (home owner uid +
-    # subfolder group) - re-own the subfolders to the FIX gid; a FOREIGN
-    # group at that gid (the occ sub-image's occgrp at $FIX_GID) must then
-    # trigger the group-name fatal, NOT the ambiguity guard (which needs
-    # the subfolder group = the OMD gid)
-    v_vol_probe "$d" "chown -R $FIX_UID:$FIX_GID /w/etc /w/var /w/local" >/dev/null
     snap_before=$(g_snap "$d")
     cname=omd-s6g8
     v_run "$cname" ${S6_IMAGE_PREFIX}g-occ "$PD" "" -e SITENAME=staled $(v_vol "$d" /omd/sites/staled z)
@@ -563,139 +493,6 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
     v_check "(g10) the ORIGINAL identity line is intact (not overwritten by the failed restore)" \
         'v_vol_probe '"$d"' "grep -qx \"uid='"$FIX_UID"' gid='"$FIX_GID"'\" /w/.omd-labs-site-identity"'
-    v_teardown "$cname"
-fi
-
-if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "e" ]; then
-    # (e) LEGACY VOLUME adoption core (T023, T2c input-free half; the
-    # with-inputs half - FR-012 notice + no-apply + no gearmand - = the
-    # 'e-inputs' sub-item below, T026/T027). REAL old-image volume:
-    # fx_real_legacy_volume builds it
-    # with the baseline-red image's own tooling (omd create --reuse + omd
-    # reset + set_admin_password with a KNOWN pw + altered CONFIG_ADMIN_MAIL)
-    # => complete OMD tree, stored web credential, NO .omd-labs-* markers.
-    # DEBATE 64 (carried to the T026 entry window): the entry prints
-    # "adoptING existing site" while the contract says "adoptED"
-    # (scripts/omd-labs-entry:358) - one-word entry defect, asserted on the
-    # name-unique tail until then.
-    # DEBATE 64 NOTE: the .meta file is the SINGLE SOURCE OF TRUTH for every
-    # assertion below (pw, mail, uid, gid are DERIVED, never hardcoded - a
-    # changed override or a retagged baseline invalidates the fixture).
-    SITE=mysite
-    d=$(fx_real_legacy_volume "$DISTRO" "$SITE")
-    # the fixture's identity (container view) - the NEW image's
-    # restore_registration must honor exactly this (adopt + lost-identity
-    # inference path). DEBATE 64 B1: uid and gid are DISTINCT (2001/2002) -
-    # the old 1001/1001 made a wrong-field ownership check pass by coincidence.
-    fx_uid=$(sed -n 's/^uid=//p' "$d.meta")
-    fx_gid=$(sed -n 's/^gid=//p' "$d.meta")
-    fx_pw=$(sed -n 's/^pw=//p' "$d.meta")
-    fx_mail=$(sed -n 's/^mail=//p' "$d.meta")
-    v_note "(e) real old-image volume: $d (identity uid=$fx_uid gid=$fx_gid; pw/mail from .meta)"
-    # DEBATE 64 B1: numeric ownership is compared BEFORE vs AFTER (not
-    # against static literals), the GID field where GID matters. /w top =
-    # site uid : image omd gid (0750); the persistent subfolders = site uid
-    # : site primary gid (0755). The .omd-labs-* marker files added by the
-    # adopt are top-level entries and are NOT in this list - the adopt's own
-    # artifacts.
-    om_omdgid=$(v_vol_probe "$d" "getent group omd | cut -d: -f3")
-    om_before=$(v_vol_probe "$d" '{ for p in /w /w/etc /w/var /w/local /w/tmp /w/etc/omd /w/var/lib; do stat -c "%n %u %g %a" "$p" 2>/dev/null; done; }')
-    # DEBATE 64 B2: sentinel metadata captured BEFORE (the site user's umask
-    # is 002 - assert before/after equality, never a guessed mode)
-    sn_before=$(v_vol_probe "$d" '{ for f in /w/etc/omd/sentinel.conf /w/var/lib/sentinel.dat /w/local/sentinel.txt; do stat -c "%n %u %g %a" "$f" 2>/dev/null; done; }')
-    # root-side checksums BEFORE (the tree is site-owned, host EACCES)
-    ck_conf_before=$(v_vol_probe "$d" "sha256sum /w/etc/omd/site.conf" | cut -d' ' -f1)
-    ck_ht_before=$(v_vol_probe "$d" "sha256sum /w/etc/htpasswd" | cut -d' ' -f1)
-    v_check "(e) precondition: volume is marker-free (genuinely adoptable, root probe)" \
-        'v_vol_probe "$d" "! ls /w/.omd-labs-* 2>/dev/null"'
-    v_check "(e) precondition: version link + stored site.conf + htpasswd present (root probe)" \
-        'v_vol_probe "$d" "test -L /w/version && test -f /w/etc/omd/site.conf && test -f /w/etc/htpasswd"'
-    v_check "(e) precondition: fixture identity uid and gid are DISTINCT (ownership assertions meaningful)" \
-        '[ "'"$fx_uid"'" != "'"$fx_gid"'" ]'
-    v_check "(e) precondition: sentinels seeded in persistent paths with distinct content (root probe)" \
-        'v_vol_probe "$d" "grep -qx \"SENTINEL_T023='"$DISTRO"' config\" /w/etc/omd/sentinel.conf && grep -qx \"SENTINEL_T023='"$DISTRO"' monitoring\" /w/var/lib/sentinel.dat && grep -qx \"SENTINEL_T023='"$DISTRO"' localdata\" /w/local/sentinel.txt"'
-    cname=omd-s6e
-    v_run "$cname" "$IMAGE" "$PE" "" -e SITENAME=$SITE $(v_vol "$d" /omd/sites/$SITE z)
-    v_check "(e) legacy volume adopted - site starts ready (gate + /$SITE/)" \
-        'set +e; rt=$(v_wait_ready '"$cname"' '"$PE"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
-    # DEBATE 64 (T026 fix): the entry now prints the contract banner
-    # "adoptED existing site" (was "adoptING" - one-word entry defect)
-    v_check "(e) prominent 'adopted existing site mysite (no init marker - legacy/pre-marker volume)' log line" \
-        'v_wait_log '"$cname"' "adopted existing site '"$SITE"' (no init marker - legacy/pre-marker volume)"'
-    v_check "(e) stored configuration authoritative: omd config show returns the ALTERED stored value" \
-        '"$RUNTIME" exec '"$cname"' su - '"$SITE"' -c "omd config show" 2>/dev/null | grep -qx "ADMIN_MAIL: '"$fx_mail"'"'
-    v_check "(e) omd status rc 0 (site registered + started, adopt path)" \
-        'set +e; '"$RUNTIME"' exec '"$cname"' omd status '"$SITE"''
-    ck_conf_after=$(v_vol_probe "$d" "sha256sum /w/etc/omd/site.conf" | cut -d' ' -f1)
-    om_after=$(v_vol_probe "$d" '{ for p in /w /w/etc /w/var /w/local /w/tmp /w/etc/omd /w/var/lib; do stat -c "%n %u %g %a" "$p" 2>/dev/null; done; }')
-    sn_after=$(v_vol_probe "$d" '{ for f in /w/etc/omd/sentinel.conf /w/var/lib/sentinel.dat /w/local/sentinel.txt; do stat -c "%n %u %g %a" "$f" 2>/dev/null; done; }')
-    v_check "(e) stored site.conf UNMODIFIED (sha256 unchanged, root probe)" \
-        '[ -n "'"$ck_conf_after"'" ] && [ "'"$ck_conf_after"'" = "'"$ck_conf_before"'" ]'
-    v_check "(e) stored web credential FILE unmodified (htpasswd sha256 unchanged, root probe)" \
-        '[ "$(v_vol_probe "$d" "sha256sum /w/etc/htpasswd" | cut -d" " -f1)" = "'"$ck_ht_before"'" ]'
-    v_check "(e) the stored web credential created before STILL LOGS IN (thruk 200 with stored cred from .meta, 302 anon)" \
-        'set +e; wc=$(curl -sk -u omdadmin:'"$fx_pw"' -o /dev/null -w "%{http_code}" --max-time 8 "https://127.0.0.1:'"$PE"'/'"$SITE"'/thruk/"); ac=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 8 "https://127.0.0.1:'"$PE"'/'"$SITE"'/thruk/"); echo "with-cred=$wc anon=$ac"; [ "$wc" = 200 ] && [ "$ac" = 302 ]'
-    v_check "(e) init-complete marker now present (leaves the no-marker class, root probe)" \
-        'v_vol_ls '"$d"' .omd-labs-init-complete'
-    v_check "(e) identity re-recorded with the INFERRED uid/gid from the volume (root probe)" \
-        'v_vol_probe "$d" "grep -qx \"uid='"$fx_uid"' gid='"$fx_gid"'\" /w/.omd-labs-site-identity"'
-    v_check "(e) numeric ownership UNTOUCHED before/after (UID AND GID of top + persistent subfolders; the adopt's own top-level .omd-labs-* artifacts excluded, root probe)" \
-        '[ -n "'"$om_after"'" ] && [ "'"$om_after"'" = "'"$om_before"'" ]'
-    v_check "(e) top dir carries the image omd gid (uid=$fx_uid group=omd, 0750) after adoption (root probe)" \
-        'v_vol_probe "$d" "test \"\$(stat -c \"%u %g %a\" /w)\" = \"'"$fx_uid"' '"$om_omdgid"' 750\""'
-    # DEBATE 64 B2: sentinel/monitoring data preservation - the seeded
-    # sentinels must keep their EXACT content AND their uid/gid/mode metadata
-    # (the adopt must never touch site data)
-    v_check "(e) sentinel content UNTOUCHED (etc/omd, var/lib, local - exact lines, root probe)" \
-        'v_vol_probe "$d" "grep -qx \"SENTINEL_T023='"$DISTRO"' config\" /w/etc/omd/sentinel.conf && grep -qx \"SENTINEL_T023='"$DISTRO"' monitoring\" /w/var/lib/sentinel.dat && grep -qx \"SENTINEL_T023='"$DISTRO"' localdata\" /w/local/sentinel.txt"'
-    v_check "(e) sentinel metadata UNTOUCHED (uid/gid/mode identical before/after - umask-dependent, no guessed mode, root probe)" \
-        '[ -n "'"$sn_after"'" ] && [ "'"$sn_after"'" = "'"$sn_before"'" ]'
-    v_teardown "$cname"
-fi
-
-# (e-inputs) T2c input half of legacy adoption (T026/T027 - FR-012): a
-# marker-free LEGACY volume is adopted with customization INPUTS supplied.
-# The inputs are VALID (key + value pass validation) but NOT APPLIED: the
-# stored configuration is authoritative. A SECOND independent legacy volume
-# (distinct site name - the fixture is keyed per site). Ground truth:
-# /tmp/t026-matrix.sh M6 (persisted) - same contract, adopt path.
-if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "e-inputs" ]; then
-    SITE=mysite2
-    d=$(fx_real_legacy_volume "$DISTRO" "$SITE")
-    fx_pw=$(sed -n 's/^pw=//p' "$d.meta")
-    ck_conf_before=$(v_vol_probe "$d" "sha256sum /w/etc/omd/site.conf" | cut -d' ' -f1)
-    cname=omd-s6e-in
-    v_run "$cname" "$IMAGE" "$PE" "" -e SITENAME=$SITE \
-        -e OMDCFG_MOD_GEARMAN=on \
-        $(v_vol "$d" /omd/sites/$SITE z)
-    v_check "(e-inputs) legacy volume adopted WITH inputs - site starts ready" \
-        'set +e; rt=$(v_wait_ready '"$cname"' '"$PE"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
-    v_check "(e-inputs) 'adopted existing site' banner (contract string)" \
-        'v_wait_log '"$cname"' "adopted existing site '"$SITE"' (no init marker - legacy/pre-marker volume)"'
-    # FR-012: the deterministic notice, LOWERCASE "not applied" (the
-    # contract string the suite asserts case-sensitively)
-    v_check "(e-inputs) FR-012 notice logged: inputs supplied but NOT applied (stored config authoritative)" \
-        'v_wait_log '"$cname"' "not applied"'
-    # input was VALID but NOT APPLIED: the STORED values win
-    v_check "(e-inputs) MOD_GEARMAN still the stored value off (input 'on' NOT applied)" \
-        '"$RUNTIME" exec '"$cname"' runuser -u '"$SITE"' -- omd config show MOD_GEARMAN 2>/dev/null | grep -qx off'
-    v_check "(e-inputs) PNP4NAGIOS still the stored value on (untouched by the adopt)" \
-        '"$RUNTIME" exec '"$cname"' runuser -u '"$SITE"' -- omd config show PNP4NAGIOS 2>/dev/null | grep -qx on'
-    # no gearmand: MOD_GEARMAN stored off => no 4730 listener even though
-    # the (not applied) input was MOD_GEARMAN=on. N2 (codex 75): readiness
-    # is asserted above (the v_wait_ready check) and the capture must be
-    # NON-EMPTY first - an empty ss output would pass for the wrong reason.
-    v_check "(e-inputs) no 4730 listener (stored MOD_GEARMAN off - input not applied; capture non-empty - N2)" \
-        'set +e; out=$('"$RUNTIME"' exec '"$cname"' sh -c "ss -ltn" 2>/dev/null); [ -n "$out" ] || { echo "EMPTY ss capture - negative check void" >&2; exit 1; }; case $out in *:4730*) echo "$out" >&2; exit 1;; esac; exit 0'
-    ck_conf_after=$(v_vol_probe "$d" "sha256sum /w/etc/omd/site.conf" | cut -d' ' -f1)
-    v_check "(e-inputs) stored site.conf UNMODIFIED (sha256 unchanged, root probe)" \
-        '[ -n "'"$ck_conf_after"'" ] && [ "'"$ck_conf_after"'" = "'"$ck_conf_before"'" ]'
-    v_check "(e-inputs) the stored web credential created before STILL LOGS IN (thruk 200 with stored cred from .meta)" \
-        'set +e; wc=$(curl -sk -u omdadmin:'"$fx_pw"' -o /dev/null -w "%{http_code}" --max-time 8 "https://127.0.0.1:'"$PE"'/'"$SITE"'/thruk/"); echo "with-cred=$wc"; [ "$wc" = 200 ]'
-    v_check "(e-inputs) init-complete marker written by the adopt (root probe)" \
-        'v_vol_probe '"$d"' "test -e /w/.omd-labs-init-complete"'
-    v_check "(e-inputs) /run/omd-labs.env carries SITE_CUSTOM_APPLIED=0 (inputs validated, not applied)" \
-        '"$RUNTIME" exec '"$cname"' grep -qx "SITE_CUSTOM_APPLIED=\"0\"" /run/omd-labs.env'
     v_teardown "$cname"
 fi
 

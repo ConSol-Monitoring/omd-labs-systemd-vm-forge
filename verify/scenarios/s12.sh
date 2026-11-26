@@ -20,7 +20,6 @@
 #       branch; version-link real tree -> omd enable branch, pre-existing
 #       generated credential invalidated)
 #   (iii)/(iv) protection boundaries: persisted (COMPLETE + stale INPROG)
-#       and adopted (no-marker real tree) + different value -> stored wins
 #   (j)/(k)   PRE-COMMIT failure injection in BOTH creation tails (S6
 #       d-injected pattern): test-only FROM $IMAGE sub-builds, sed-injected
 #       exit 1 at the unique PRE-COMMIT entry anchors -> exit 1, named fatal
@@ -291,32 +290,6 @@ v_check "(iii) the NEW value is REJECTED (302)" \
 v_check "(iii) htpasswd UNCHANGED (sha256, root probe)" \
     '[ "$(v_vol_probe '"$d3"' "sha256sum /w/etc/htpasswd" | cut -d" " -f1)" = "'"$ht3_before"'" ]'
 v_teardown omd-s12iii
-
-# ---------------------------------------------------------------------------
-# (iv) protection boundary: ADOPTED legacy (complete real tree, NO markers)
-# + different value -> the STORED credential wins; the adopt path is
-# credential-blind.
-# ---------------------------------------------------------------------------
-v_note "--- (iv) adopted legacy, stored wins"
-d4="$FIXDIR/s12-adapted-$SITE"
-fx_real_site_tree "$SITE" "$FIX_UID" "$FIX_GID" "$d4"
-# a KNOWN stored credential (root-side, same reasoning as (iii))
-v_vol_probe "$d4" "htpasswd -b /w/etc/htpasswd omdadmin $PW_D" >/dev/null
-ht4_before=$(v_vol_probe "$d4" "sha256sum /w/etc/htpasswd" | cut -d' ' -f1)
-v_run omd-s12iv "$IMAGE" "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_C" $(v_vol "$d4" /omd/sites/$SITE z)
-v_check "(iv) gate and web availability (adopt path starts the site)" \
-    'set +e; rt=$(v_wait_ready omd-s12iv '"$P"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
-v_check "(iv) prominent 'adopted existing site' banner" \
-    'v_wait_log omd-s12iv "adopted existing site '"$SITE"' (no init marker - legacy/pre-marker volume)"'
-v_check "(iv) NO notice (the credential step is absent from adopt_site; hardened read)" \
-    '_lg=$($RUNTIME logs omd-s12iv 2>/dev/null) || exit 1; case "$_lg" in *"omd-labs-entry:"*) ;; *) exit 1;; esac; n=$(echo "$_lg" | grep -Fc "$NOTICE" || true); [ "$n" = 0 ]'
-v_check "(iv) the STORED credential logs in" \
-    'set +e; wc=$(curl -sk -H "Authorization: Basic '"$B64_D"'" -o /dev/null -w "%{http_code}" --max-time 8 "https://127.0.0.1:'"$P"'/'"$SITE"'/thruk/"); echo "stored=$wc"; [ "$wc" = 200 ]'
-v_check "(iv) the NEW value is REJECTED (302)" \
-    'set +e; wc=$(curl -sk -H "Authorization: Basic '"$B64_C"'" -o /dev/null -w "%{http_code}" --max-time 8 "https://127.0.0.1:'"$P"'/'"$SITE"'/thruk/"); echo "new=$wc"; [ "$wc" = 302 ]'
-v_check "(iv) htpasswd UNCHANGED (sha256, root probe)" \
-    '[ "$(v_vol_probe '"$d4"' "sha256sum /w/etc/htpasswd" | cut -d" " -f1)" = "'"$ht4_before"'" ]'
-v_teardown omd-s12iv
 
 # ---------------------------------------------------------------------------
 # (j) failure injection at the CREDENTIAL step of the FRESH tail.

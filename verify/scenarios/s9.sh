@@ -29,11 +29,11 @@ for sc in $S9_SCENARIOS; do
     rc_debian=$?
     set -e
     # per-scenario details (banners, exit codes, listeners, UI path, stop
-    # semantics) live in the $sc-<distro> sections of results.md; identical
+    # semantics) live in the $sc-<distro> sections of the run results; identical
     # PASS/FAIL outcomes on both distros is the parity assertion.
     v_check "parity $sc: identical outcomes (rocky rc=$rc_rocky, debian rc=$rc_debian)" \
         'set +e; [ '"$rc_rocky"' -eq 0 ] && [ '"$rc_debian"' -eq 0 ]'
 done
 
-v_note "parity evidence sections: S1-S8 x {rocky,debian} in results.md; arm64 arm = T035"
+v_note "parity evidence sections: S1-S8 x {rocky,debian} in the run results; arm64 arm = T035"
 v_end

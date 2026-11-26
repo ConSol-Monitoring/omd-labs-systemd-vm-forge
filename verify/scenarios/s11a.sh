@@ -5,10 +5,9 @@
 # Asserts the no-OMD chassis contract: readiness, unit states, the EXACT
 # no-site edge code, `omd` ABSENT, `ss` present (the named-cause anti-trap for
 # the silent 120 s deadline), the omd.service alias, and BOTH channels. Clean
-# stop. RED mode (RED=1): a shorter gate bound for fast red baselines.
+# stop.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"
-[ -n "${RED:-}" ] && export READY_DEADLINE=90
 
 BASE_IMAGE=$(v_base_image "$DISTRO" "$TAG")
 P=$(v_port s11a)
@@ -47,7 +46,7 @@ v_check "base required-unit manifest excludes OMD" \
 v_check "both labs.consol.de channels configured (stable + testing)" \
     'if [ "$DISTRO" = rocky ]; then '"$RUNTIME"' exec omd-s11a sh -c "dnf -q repolist --enabled | grep -q labs_consol_stable && dnf -q repolist --enabled | grep -q labs_consol_testing"; else '"$RUNTIME"' exec omd-s11a sh -c "test -f /etc/apt/sources.list.d/labs-consol-stable.list && test -f /etc/apt/sources.list.d/labs-consol-testing.list"; fi'
 
-# clean stop contract (contrast verify/baseline.md)
+# clean stop contract
 rc=$(v_stop omd-s11a)
 code=$(v_exited_code omd-s11a)
 v_check "clean stop -t 30 ends 130/0, not 137 (exit code: $code, stop rc: $rc)" \

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # S1 - No-site base boot + readiness baseline (US1, US4; SC-001/SC-003/SC-004; FR-006)
-# quickstart.md S1, encoded verbatim in assertions. RED mode (RED=1): bounded
-# polling so pre-change images record a fast red baseline (T004).
+# Bounded readiness and shutdown checks.
 #
 # NOTE on assertion style: `set -e` inside v_check's eval string is NOT
 # reliable (bash disables errexit in conditional contexts, so a failing
@@ -9,7 +8,6 @@
 # `|| exit 1` / explicit success codes instead.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"
-[ -n "${RED:-}" ] && export READY_DEADLINE=45
 
 P=$(v_port s1 $SLOT)
 SSH_P=$((P + 1))
@@ -52,7 +50,7 @@ v_check "container log shows startup sequence (FR-015)" \
 
 v_note "ready-time recorded above; median-of-5 formal baseline = T034 (FR-018)"
 
-# clean stop contract (contrast verify/baseline.md)
+# clean stop contract
 rc=$(v_stop omd-s1)
 code=$(v_exited_code omd-s1)
 v_check "clean stop -t 30 ends 130/0, not 137 (exit code: $code, stop rc: $rc)" \

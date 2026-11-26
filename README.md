@@ -38,10 +38,11 @@ The examples use **Bash and Podman**, with `--privileged` and
 `--systemd=always` for service containers. Keep using the same Podman user
 throughout: `podman` and `sudo podman` have separate image and container stores.
 
-**For Docker**, replace `podman` with `docker` and omit `--systemd=always`.
-If you use the readiness helper below, set `CONTAINER_RUNTIME=docker` too.
-Docker has its own image store. The execution records cover Podman; Docker
-commands have not yet been run on our test host.
+**For Docker**, replace `podman` with `docker` and omit `--systemd=always` and
+add `--tmpfs /run --tmpfs /run/lock`. If you use the readiness helper below,
+set `CONTAINER_RUNTIME=docker` too. Docker has its own image store. The
+execution records cover Podman; Docker commands have not yet been run on our
+test host.
 
 Choose an image. `latest` follows stable OMD; use `nightly` to try the
 current development build. Replace the final `rocky` with `debian` if you
@@ -578,20 +579,6 @@ absolute `VOLUME` directory and the matching `SITENAME`. Full-image Make
 runs default to `SITENAME=demo`, unlike direct runs, which default to no
 site. Pass the site name consistently, including to `stop`.
 
-### Coming from the older images
-
-Select the site at runtime with `SITENAME`; build-time site creation and
-`NEW_SITENAME` are retired. Persist the whole site tree. Test a backup/copy
-of an older site with the same name before switching over; complete legacy
-sites are adopted with their stored settings and password.
-
-The old `APACHE_CMD`, `ANSIBLE_DROPIN`, `ANSIBLE_CONFIG`,
-`ANSIBLE_VERBOSITY`, and `OMD_CONTAINER_MODE` startup controls are retired.
-Ansible is still installed for explicit use. Use `exec` or SSH in place of
-the old `shell`, `bash`, and `bashvol` Make targets. Older systemd images
-may use a single-site alias or mask the package service; review their unit
-configuration before replacing them with an image that uses vendor lifecycle.
-
 ## Internals
 
 This section explains how the VM-like behavior is assembled. The
@@ -624,12 +611,7 @@ first argument. Pass `master`, `latest`, or a version such as `5.80` as the
 second argument. The installer sets up the package and unit links at build
 time; do not add a duplicate normalization command.
 
-The shipped `scripts/install_omd.sh` refreshes the selected repository
-definition and key before resolving packages, including when it is used on
-an older base image. On Debian, the refreshed source list keeps the same
-`signed-by` key path as the base image. This is an intentional trust-metadata
-improvement over the older unscoped installer entry; the package channel,
-update, install, and cleanup steps remain in place.
+The installer uses the repositories configured in the base image.
 
 #### Advanced: install OMD into a running base container
 
@@ -649,12 +631,12 @@ omd status manual
 ```
 
 `systemctl daemon-reload` is required for a live install because systemd is
-already running. The installer enables the vendor unit for the next boot.
-To start all eligible sites immediately after creating them, run
-`systemctl start omd.service`; the current boot's readiness decision is not
-rerun. On restart, OMD starts all sites with AUTOSTART enabled. If system
-MariaDB was already running during installation, it is left running; it is
-disabled for subsequent boots.
+already running. The installer enables the vendor unit for the next boot. To
+start all eligible sites immediately after creating them, run `systemctl start
+omd.service`; the current boot's readiness decision is not rerun. On restart,
+OMD starts all sites with AUTOSTART enabled. If system MariaDB was already
+running during installation, it is left running; it is disabled for subsequent
+boots.
 
 ### Before systemd: select, create, or restore the site
 
@@ -665,15 +647,15 @@ request is rejected before creating a partial site directory.
 
 For a selected site, the bootstrap classifies the directory:
 
-- **Empty or absent:** allocate a site identity, register its account and
-  group, prepare the directory, and run `omd create --reuse`.
+- **Empty, absent, or identity-only:** allocate a site identity, register its
+  account and group, prepare the directory, and run `omd create --reuse`.
 - **Completed:** restore registration in the new container and resume the
   site, keeping its stored configuration and credentials.
-- **Complete legacy tree without markers:** infer the stored identity,
-  restore registration, and adopt the site.
+- **Populated without markers:** refuse startup; use an empty directory or a
+  volume created by this project.
 - **Interrupted first creation:** use its recorded identity and creation
   state to finish creation and initial configuration.
-- **Incomplete or conflicting:** refuse startup with a reason rather than
+- **Missing identity, incomplete or conflicting:** refuse startup with a reason rather than
   silently resetting the site or assigning it a foreign account.
 
 Three files track this lifecycle: `.omd-labs-init-inprogress`,
@@ -708,8 +690,9 @@ by default; configure one if notifications need it.
 Podman's `--systemd=always` provides the runtime tmpfs mounts (`/run`,
 `/run/lock`, `/tmp`, and `/var/lib/journal`) and writable cgroup setup for
 systemd. It must be forced because the image command is a bootstrap wrapper,
-which Podman's automatic detection does not recognize as init. Docker has
-no `--systemd` switch; the documented invocation uses privileged mode.
+which Podman's automatic detection does not recognize as init. Docker has no
+`--systemd` switch; omit `--systemd=always` and add `--tmpfs /run --tmpfs
+/run/lock` to the privileged invocation.
 
 ### Startup readiness and failures
 
@@ -721,12 +704,14 @@ a disabled SSH, cron or Apache that stays inactive reaches the deadline.
 
 By default, an active `omd.service` is sufficient even if a site component has
 failed. Set `OMD_HEALTH_STRICT=on` to additionally check OMD's own status.
-When `SITENAME` is set, strict mode checks that site; otherwise it checks all
-sites with `AUTOSTART=on`. No eligible sites is a successful empty selection.
-A named site with AUTOSTART off is still checked and fails if its reported
-services remain stopped. `OMD_HEALTH_STRICT` accepts `on` or `off`, defaults
-to `off` when unset, and rejects an empty or invalid value in an OMD image.
-The base image ignores it; a live-installed image honors it on its next boot.
+Each status probe has a fixed 5 s limit; installations with many sites or slow
+status scripts may need to leave strict mode off. When `SITENAME` is set,
+strict mode checks that site; otherwise it checks all sites with
+`AUTOSTART=on`. No eligible sites is a successful empty selection. A named
+site with AUTOSTART off is still checked and fails if its reported services
+remain stopped. `OMD_HEALTH_STRICT` accepts `on` or `off`, defaults to `off`
+when unset, and rejects an empty or invalid value in an OMD image. The base
+image ignores it; a live-installed image honors it on its next boot.
 
 For example, start a named site with strict checks and a longer deadline:
 
@@ -801,4 +786,4 @@ Runtime scenarios and [runner guidance](verify/README.md) live in [verify/](veri
 with executed results and limitations in [verify/results.md](verify/results.md). The documented
 local quickstart, SSH, site tmpfs, and volume reuse have Podman execution
 records; those records do not establish Docker parity or universal
-cross-version migration support.
+all OMD version changes.

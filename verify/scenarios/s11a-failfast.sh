@@ -3,7 +3,7 @@
 # 99-consensus B1/B6). The base has no OMD package, so requesting a site must
 # FATAL in <5 s (named cause in /var/log/omd-labs/entry-fatal), exit 1, and
 # leave NO partial /omd/sites/<name> behind (the check runs before any site
-# filesystem mutation). RED mode not applicable (the point is a FAST failure).
+# filesystem mutation).
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"
 
