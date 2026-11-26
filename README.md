@@ -616,7 +616,7 @@ The installer uses the repositories configured in the base image.
 #### Advanced: install OMD into a running base container
 
 The base image ships `scripts/install_omd.sh` at `/root/install_omd.sh`. Run it
-as root to refresh the selected repository and install OMD. For example, on a
+as root to install OMD from the configured repositories. For example, on a
 Rocky base container:
 
 ```bash

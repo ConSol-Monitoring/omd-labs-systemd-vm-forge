@@ -295,7 +295,7 @@ v_teardown omd-s12iii
 # (j) failure injection at the CREDENTIAL step of the FRESH tail.
 # TEST-ONLY sub-build (S6 d-injected pattern): sed appends a sentinel +
 # named-cause fatal line + exit 1 AFTER the exact-one PRE-COMMIT marker
-# OMD_LABS_PRE_COMMIT_FRESH (which immediately
+# OMD_LABS_PRE_COMMIT (which immediately
 # precedes touch "$COMPLETE") - the injection lands BETWEEN the credential
 # step and the commit, so: exit 1, entry-fatal present WITHOUT the value,
 # COMPLETE absent, INPROG RETAINED (the rollback retains the
@@ -307,8 +307,8 @@ v_note "--- (j) fresh tail: injected failure at the credential step"
 DFJ="$FIXDIR/Dockerfile-s12-fresh-inj"
 {
     echo "FROM $IMAGE"
-    echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT_FRESH" /usr/local/bin/omd-labs-entry)" -eq 1'
-    echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT_FRESH$/a echo \"FATAL: step failed (rc=99): set omdadmin web password\" >&2; { mkdir -p /var/log/omd-labs; echo \"FATAL: step failed (rc=99): set omdadmin web password\" > /var/log/omd-labs/entry-fatal; } 2>/dev/null; touch /var/log/omd-labs/.s12-fresh-inj 2>/dev/null; exit 1   # TEST-ONLY injected failure at the fresh credential step (pre-commit)' /usr/local/bin/omd-labs-entry"
+    echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT" /usr/local/bin/omd-labs-entry)" -eq 1'
+    echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT$/a echo \"FATAL: step failed (rc=99): set omdadmin web password\" >&2; { mkdir -p /var/log/omd-labs; echo \"FATAL: step failed (rc=99): set omdadmin web password\" > /var/log/omd-labs/entry-fatal; } 2>/dev/null; touch /var/log/omd-labs/.s12-fresh-inj 2>/dev/null; exit 1   # TEST-ONLY injected failure at the fresh credential step (pre-commit)' /usr/local/bin/omd-labs-entry"
 } >"$DFJ"
 $RUNTIME build -f "$DFJ" -t ${S12_IMAGE_PREFIX}-fresh-inj -q . >/dev/null
 d5="$FIXDIR/s12inj-fresh"
@@ -346,14 +346,14 @@ v_teardown omd-s12j-retry
 
 # ---------------------------------------------------------------------------
 # (k) failure injection at the CREDENTIAL step of the RECOVERY tail
-# (same pattern; exact-one OMD_LABS_PRE_COMMIT_RECOVERY marker).
+# (same pattern; exact-one OMD_LABS_PRE_COMMIT marker).
 # ---------------------------------------------------------------------------
 v_note "--- (k) recovery tail: injected failure at the credential step"
 DFK="$FIXDIR/Dockerfile-s12-rec-inj"
 {
     echo "FROM $IMAGE"
-    echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT_RECOVERY" /usr/local/bin/omd-labs-entry)" -eq 1'
-    echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT_RECOVERY$/a echo \"FATAL: step failed (rc=99): set omdadmin web password\" >&2; { mkdir -p /var/log/omd-labs; echo \"FATAL: step failed (rc=99): set omdadmin web password\" > /var/log/omd-labs/entry-fatal; } 2>/dev/null; touch /var/log/omd-labs/.s12-rec-inj 2>/dev/null; exit 1   # TEST-ONLY injected failure at the recovery credential step (pre-commit)' /usr/local/bin/omd-labs-entry"
+    echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT" /usr/local/bin/omd-labs-entry)" -eq 1'
+    echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT$/a echo \"FATAL: step failed (rc=99): set omdadmin web password\" >&2; { mkdir -p /var/log/omd-labs; echo \"FATAL: step failed (rc=99): set omdadmin web password\" > /var/log/omd-labs/entry-fatal; } 2>/dev/null; touch /var/log/omd-labs/.s12-rec-inj 2>/dev/null; exit 1   # TEST-ONLY injected failure at the recovery credential step (pre-commit)' /usr/local/bin/omd-labs-entry"
 } >"$DFK"
 $RUNTIME build -f "$DFK" -t ${S12_IMAGE_PREFIX}-rec-inj -q . >/dev/null
 # the recovery pre-state: INPROG-only, version link ABSENT (create --reuse

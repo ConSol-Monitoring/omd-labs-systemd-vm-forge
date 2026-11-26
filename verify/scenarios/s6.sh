@@ -270,8 +270,8 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
     DF="$FIXDIR/Dockerfile-s6d-inj"
     {
         echo "FROM $IMAGE"
-        echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT_RECOVERY" /usr/local/bin/omd-labs-entry)" -eq 1'
-        echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT_RECOVERY$/a mkdir -p /var/log/omd-labs 2>/dev/null; touch /var/log/omd-labs/.d-inj-sentinel 2>/dev/null; exit 1   # TEST-ONLY injected failure before the recovery init-complete commit' /usr/local/bin/omd-labs-entry"
+        echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT" /usr/local/bin/omd-labs-entry)" -eq 1'
+        echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT$/a mkdir -p /var/log/omd-labs 2>/dev/null; touch /var/log/omd-labs/.d-inj-sentinel 2>/dev/null; exit 1   # TEST-ONLY injected failure before the recovery init-complete commit' /usr/local/bin/omd-labs-entry"
     } >"$DF"
     $RUNTIME build -f "$DF" -t ${S6_IMAGE_PREFIX}d-inj -q . >/dev/null
     cname=omd-s6d-inj

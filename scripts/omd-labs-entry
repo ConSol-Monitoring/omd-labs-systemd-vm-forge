@@ -202,6 +202,20 @@ site_resolve() {
 }
 
 # ---- the D6 mount state machine ----------------------------------------
+read_recorded_identity() {
+    uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
+    gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
+}
+
+# The OMD-canonical tmpfs line (omd.py add_to_fstab): REALPATH mount point
+# (/omd is a symlink to /opt/omd) plus uid/gid options. The presence check
+# matches the site-specific uid=<site>, so any correct form satisfies it.
+register_site_tmpfs() {
+    if ! grep -q "uid=${SITE_NAME}," /etc/fstab 2>/dev/null; then
+        echo "tmpfs  /opt/omd/sites/${SITE_NAME}/tmp tmpfs noauto,user,mode=755,uid=${SITE_NAME},gid=${SITE_NAME} 0 0" >> /etc/fstab
+    fi
+}
+
 site_mount() {
     # row 4 - not writable => exit 1 naming the location (FR-009)
     if [ ! -d "$SITE_DIR" ]; then
@@ -315,14 +329,8 @@ create_site() {
     # (ii) the apache group membership (omd create --reuse needs it)
     usermod -aG "${SITE_NAME}" "$APACHE_USER"
 
-    # (iii) the tmpfs fstab line - the OMD-canonical form (omd.py
-    # add_to_fstab): REALPATH mount point (/omd is a symlink to /opt/omd)
-    # and the uid/gid options; the presence check matches the site-specific
-    # uid=<site>, so any correct form (/omd path or canonical
-    # /opt/omd path) satisfies fstab_verify
-    if ! grep -q "uid=${SITE_NAME}," /etc/fstab 2>/dev/null; then
-        echo "tmpfs  /opt/omd/sites/${SITE_NAME}/tmp tmpfs noauto,user,mode=755,uid=${SITE_NAME},gid=${SITE_NAME} 0 0" >> /etc/fstab
-    fi
+    # (iii) the tmpfs fstab line
+    register_site_tmpfs
 
     # (iv) home dir ownership - group = omd group (NOT the site's primary
     # group - omd.py:3281/3353; the primary gid is recorded, not re-read)
@@ -333,29 +341,7 @@ create_site() {
     # apache" step is a harmless no-op warning pre-init)
     run_bounded 90 "omd create --reuse ${SITE_NAME}" omd create --reuse "${SITE_NAME}"
 
-    # customization - the site IS being created (D4 scope)
-    site_customize
-
-    # (web-admin-credential) the site web credential from the run environment.
-    # Placed at the tail of creation - AFTER customization, BEFORE the init-complete
-    # commit - so a failure here is a pre-init fatal that leaves INPROG present (the
-    # next boot re-enters creation) and never commits a site with an unknown
-    # credential. The value is passed VERBATIM as a single argv element (never through
-    # a shell string); the site's OWN version link is used (not /omd/versions/default -
-    # a site pinned to another OMD version uses its own credential tool).
-    # NO-TRIM / NO-DISCLOSE: the notice line below NEVER prints the value (it is an
-    # env var visible via podman inspect; the log must not repeat it).
-    if [ "$ADMIN_PW_SET" = 1 ]; then
-        run_bounded 30 "set omdadmin web password" runuser -u "${SITE_NAME}" -- "${SITE_DIR}/version/bin/set_admin_password" "${OMD_ADMIN_PASSWORD}"
-        echo "omd-labs-entry: web admin password set from OMD_ADMIN_PASSWORD (omdadmin)"
-    fi
-
-    # the single init-complete commit point (after create + customization):
-    # complete marker, then remove the in-progress marker
-    # OMD_LABS_PRE_COMMIT_FRESH
-    touch "$COMPLETE"
-    chown "${SITE_NAME}:omd" "$COMPLETE" 2>/dev/null || true
-    rm -f "$INPROG"
+    finalize_creation
     echo "omd-labs-entry: created new site ${SITE_NAME}"
     SITE_STATE=created-fresh
 }
@@ -442,8 +428,7 @@ restore_registration() {
     # to the wrong numerics.
     if id "${SITE_NAME}" >/dev/null 2>&1; then
         local uid gid
-        uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
-        gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
+        read_recorded_identity
         validate_identity "$uid" "$gid"
         local auid agid ahome
         auid=$(id -u "${SITE_NAME}"); agid=$(id -g "${SITE_NAME}")
@@ -455,8 +440,7 @@ restore_registration() {
         return 0
     fi
     local uid gid
-    uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
-    gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
+    read_recorded_identity
     echo "omd-labs-entry: restoring registration from recorded identity (uid=${uid} gid=${gid})"
     # the recorded values are DATA - validate
     # their syntax FIRST (a malformed value must not reach the account
@@ -506,13 +490,7 @@ restore_registration() {
     usermod -aG "${SITE_NAME}" "$APACHE_USER" 2>/dev/null || true
     chown "${SITE_NAME}:omd" "$SITE_DIR"
     # re-add the fstab line if absent (omd enable does not restore it)
-    # the OMD-canonical tmpfs line (omd.py add_to_fstab): the REALPATH mount
-    # point (/omd is a symlink to /opt/omd) and the uid/gid options - the
-    # presence check matches the site-specific uid=<site>, so any correct
-    # form (/omd path or canonical /opt/omd path) satisfies it
-    if ! grep -q "uid=${SITE_NAME}," /etc/fstab 2>/dev/null; then
-        echo "tmpfs  /opt/omd/sites/${SITE_NAME}/tmp tmpfs noauto,user,mode=755,uid=${SITE_NAME},gid=${SITE_NAME} 0 0" >> /etc/fstab
-    fi
+    register_site_tmpfs
     # cross-version migration: a site whose version link
     # targets a version absent from this image cannot be enabled as-is -
     # migrate it with OMD's own flow BEFORE omd enable (site.conf, data and
@@ -533,8 +511,7 @@ recover_interrupted() {
     # below creates a group - the F2 guarantee is that no fail-fast leaves
     # the volume mutated
     site_effective_settings
-    uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
-    gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
+    read_recorded_identity
     # (i) the account - idempotent
     if id "${SITE_NAME}" >/dev/null 2>&1; then
         # an existing same-name account must MATCH the
@@ -582,13 +559,7 @@ recover_interrupted() {
         usermod -aG "${SITE_NAME}" "$APACHE_USER"
     fi
     # (iii) the fstab line - idempotent
-    # the OMD-canonical tmpfs line (omd.py add_to_fstab): the REALPATH mount
-    # point (/omd is a symlink to /opt/omd) and the uid/gid options - the
-    # presence check matches the site-specific uid=<site>, so any correct
-    # form (/omd path or canonical /opt/omd path) satisfies it
-    if ! grep -q "uid=${SITE_NAME}," /etc/fstab 2>/dev/null; then
-        echo "tmpfs  /opt/omd/sites/${SITE_NAME}/tmp tmpfs noauto,user,mode=755,uid=${SITE_NAME},gid=${SITE_NAME} 0 0" >> /etc/fstab
-    fi
+    register_site_tmpfs
     # (iv) home ownership - idempotent
     chown "${SITE_NAME}:omd" "$SITE_DIR"
     # the version link is CREATION EVIDENCE ONLY, never completion proof (B3):
@@ -601,25 +572,7 @@ recover_interrupted() {
     else
         run_bounded 90 "omd create --reuse ${SITE_NAME}" omd create --reuse "${SITE_NAME}"
     fi
-    # the site IS being (re)created - apply the effective customization (D4)
-    site_customize
-    # (web-admin-credential) the site web credential from the run environment.
-    # Same placement/semantics as the created-fresh tail: after customization,
-    # before the init-complete commit. Covers BOTH recovery sub-branches above -
-    # the `omd create --reuse` branch AND the version-link `omd enable` branch
-    # (the "not yet committed/served" invariant: the pre-existing generated
-    # credential from the aborted boot was never served and is invalidated).
-    if [ "$ADMIN_PW_SET" = 1 ]; then
-        run_bounded 30 "set omdadmin web password" runuser -u "${SITE_NAME}" -- "${SITE_DIR}/version/bin/set_admin_password" "${OMD_ADMIN_PASSWORD}"
-        echo "omd-labs-entry: web admin password set from OMD_ADMIN_PASSWORD (omdadmin)"
-    fi
-    # the single completion-marker commit (AFTER customization - the ordering
-    # invariant: an injected failure between reconciliation and the commit
-    # leaves the in-progress marker present, so the next boot re-enters recovery)
-    # OMD_LABS_PRE_COMMIT_RECOVERY
-    touch "$COMPLETE"
-    chown "${SITE_NAME}:omd" "$COMPLETE" 2>/dev/null || true
-    rm -f "$INPROG"
+    finalize_creation
     echo "omd-labs-entry: recovery complete - resumed existing site ${SITE_NAME}"
     SITE_STATE=recovered
 }
@@ -754,6 +707,18 @@ cfg_timeout() { # cfg_timeout <deadline-s> <cmd...>
     return "$rc"
 }
 
+finalize_creation() {
+    site_customize_apply
+    if [ "$ADMIN_PW_SET" = 1 ]; then
+        run_bounded 30 "set omdadmin web password" runuser -u "${SITE_NAME}" -- "${SITE_DIR}/version/bin/set_admin_password" "${OMD_ADMIN_PASSWORD}"
+        echo "omd-labs-entry: web admin password set from OMD_ADMIN_PASSWORD (omdadmin)"
+    fi
+    # OMD_LABS_PRE_COMMIT
+    touch "$COMPLETE"
+    chown "${SITE_NAME}:omd" "$COMPLETE" 2>/dev/null || true
+    rm -f "$INPROG"
+}
+
 # the set-then-show application loop (dependency-aware, FR-010/FR-011).
 # Fatal on the FIRST bad key/value (nothing has started - FR-011).
 # Sets SITE_CUSTOM_APPLIED/SITE_CUSTOM_SUMMARY on success.
@@ -872,10 +837,6 @@ site_customize_apply() {
     SITE_CUSTOM_APPLIED=1
     SITE_CUSTOM_SUMMARY="customization applied: ${applied}"
     echo "omd-labs-entry: ${SITE_CUSTOM_SUMMARY}"
-}
-
-site_customize() {
-    site_customize_apply
 }
 
 # ---- the SSH credential file (D7) ------------------------------------
@@ -1026,7 +987,7 @@ write_env() { # write_env <SITE_ACTIVE> <SITE_NAME> <SITE_CUSTOM_APPLIED> [summa
     chmod 0644 /run/omd-labs.env
 }
 if [ "$SITE_ACTIVE" = "1" ]; then
-    # SITE_CUSTOM_APPLIED + the summary are set by site_customize()
+    # SITE_CUSTOM_APPLIED + the summary are set by site_customize_apply()
     # (row 1/3a) and default to 0/empty (rows 2/3b/3c and no-site)
     write_env "1" "$SITE_NAME" "$SITE_CUSTOM_APPLIED" "${SITE_CUSTOM_SUMMARY:-site ${SITE_NAME} (${SITE_STATE:-unknown})}"
 else
