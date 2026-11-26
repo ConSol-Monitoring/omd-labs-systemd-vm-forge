@@ -20,8 +20,8 @@ v_begin "S1-$SCEN-$DISTRO"
 v_run omd-s1 "$IMAGE" "$P" "$SSH_P"
 v_note "container: omd-s1 (https $P, ssh $SSH_P, edge unit $E)"
 
-v_check "readiness within bound (gate active + 443 answers)" \
-    '(set +e; rt=$(v_wait_ready omd-s1 '"$P"' "/"); rc=$?; echo "ready-time=${rt}s rc=$rc"; exit $rc)'
+v_check "readiness within bound (gate active)" \
+    '(set +e; rt=$(v_wait_gate omd-s1); rc=$?; echo "ready-time=${rt}s rc=$rc"; exit $rc)'
 
 v_check "no OMD site exists (SC-003: /omd/sites empty)" \
     'cnt=$('"$RUNTIME"' exec omd-s1 sh -c "ls -A /omd/sites/ 2>/dev/null | wc -l") || exit 1; [ "$cnt" = 0 ] || { echo "sites: $cnt"; exit 1; }'

@@ -17,6 +17,7 @@ set -euo pipefail
 
 SUBITEM=${1:-all}
 . "$VER_DIR/fixtures.sh"
+S6_IMAGE_PREFIX=${S6_IMAGE_PREFIX:-local/omd-s6}
 
 P=$(v_port s6)          # 18459 for a/b/c
 PD=$(v_port s6d)        # 18460
@@ -55,12 +56,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "a" ] || [ "$SUBITEM" = "b" ]; then
     astart=$(date +%s)
     v_run omd-s6a "$IMAGE" "$P" "" -e SITENAME=badcfg -e OMDCFG_NOT_A_KEY=on \
         -v "$d6a:/omd/sites/badcfg:z"
-    t=0
-    while (( t < 45 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s6a 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-    done
-    acode=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s6a 2>/dev/null || echo unknown)
+    if v_wait_exit omd-s6a 45 1; then acode=$(v_exited_code omd-s6a 2>/dev/null || echo unknown); else acode=unknown; fi
     # NOTE 2: the advertised bound is exit 1 within 30 s - the POLL
     # allows up to 45 s, so the actual elapsed (start->dead, 1 s poll
     # granularity) is asserted <= 30 (the bound holds with margin:
@@ -78,12 +74,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "a" ] || [ "$SUBITEM" = "b" ]; then
     bstart=$(date +%s)
     v_run omd-s6b "$IMAGE" "$P" "" -e SITENAME=badval -e OMDCFG_MOD_GEARMAN=bogus \
         -v "$d6b:/omd/sites/badval:z"
-    t=0
-    while (( t < 45 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s6b 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-    done
-    bcode=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s6b 2>/dev/null || echo unknown)
+    if v_wait_exit omd-s6b 45 1; then bcode=$(v_exited_code omd-s6b 2>/dev/null || echo unknown); else bcode=unknown; fi
     belapsed=$(( $(date +%s) - bstart ))
     v_check "(b) invalid value MOD_GEARMAN=bogus ? exit 1 <=30 s (code=$bcode, elapsed=${belapsed}s)" \
         'set +e; [ '"$bcode"' = 1 ] && [ '"$belapsed"' -le 30 ]'
@@ -157,12 +148,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "a" ] || [ "$SUBITEM" = "b" ]; then
     cstart=$(date +%s)
     v_run omd-s6c "$IMAGE" "$P" "" -e SITENAME=badpart -e OMDCFG_MOD_GEARMAN=on -e OMDCFG_GEARMAND=bogus \
         -v "$d6c:/omd/sites/badpart:z"
-    t=0
-    while (( t < 45 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s6c 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-    done
-    ccode=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s6c 2>/dev/null || echo unknown)
+    if v_wait_exit omd-s6c 45 1; then ccode=$(v_exited_code omd-s6c 2>/dev/null || echo unknown); else ccode=unknown; fi
     celapsed=$(( $(date +%s) - cstart ))
     v_check "(c) partial failure: exit 1 <=30 s (code=$ccode, elapsed=${celapsed}s)" \
         'set +e; [ '"$ccode"' = 1 ] && [ '"$celapsed"' -le 30 ]'
@@ -242,13 +228,13 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
         v_run "$cname" "$IMAGE" "$PD" "" -e SITENAME=$SITE $(v_vol "$d" /omd/sites/$SITE z)
         t=0; ready=no
         while (( t < 180 )); do
-            running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-            [ "$running" = "false" ] && break
+            state=$($RUNTIME inspect -f '{{.State.Status}}' "$cname" 2>/dev/null) || { ready=inspect-error; break; }
+            case "$state" in exited|stopped) break;; running|created|stopping|paused) ;; *) ready=inspect-error; break;; esac
             st=$($RUNTIME exec "$cname" systemctl is-active omd-ready 2>/dev/null || echo unknown)
             [ "$st" = "active" ] && ready=yes && break
             sleep 3; t=$((t + 3))
         done
-        code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo running)
+        code=$(v_exited_code "$cname" 2>/dev/null || echo not-exited)
         expect=$(d_expect "$variant")
         if [ "$expect" = "ready" ]; then
             v_check "(d/$variant) reconcilable ? recovery completes, site ready (code=$code)" \
@@ -282,16 +268,11 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
         echo "FROM $IMAGE"
         echo "RUN groupadd -g 1234 occgrp && useradd -u 1234 -g occgrp -M -s /sbin/nologin occupier"
     } >"$DF"
-    $RUNTIME build -f "$DF" -t local/omd-s6d-occ -q . >/dev/null
+    $RUNTIME build -f "$DF" -t ${S6_IMAGE_PREFIX}d-occ -q . >/dev/null
     snap_before=$(vol_snap "$d")
     cname=omd-s6d-occ
-    v_run "$cname" local/omd-s6d-occ "$PD" "" -e SITENAME=$SITE $(v_vol "$d" /omd/sites/$SITE z)
-    t=0
-    while (( t < 90 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 2; t=$((t + 2))
-    done
-    code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo running)
+    v_run "$cname" ${S6_IMAGE_PREFIX}d-occ "$PD" "" -e SITENAME=$SITE $(v_vol "$d" /omd/sites/$SITE z)
+    if v_wait_exit "$cname" 90 2; then code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else code=unknown; fi
     v_check "(d/uid-gid-occupied) irreconcilable ? actionable exit 1 (code=$code)" \
         '[ "$code" = "1" ]'
     v_check "(d/uid-gid-occupied) fatal reason names the occupying account" \
@@ -318,15 +299,10 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
         echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT_RECOVERY" /usr/local/bin/omd-labs-entry)" -eq 1'
         echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT_RECOVERY$/a mkdir -p /var/log/omd-labs 2>/dev/null; touch /var/log/omd-labs/.d-inj-sentinel 2>/dev/null; exit 1   # TEST-ONLY injected failure before the recovery init-complete commit' /usr/local/bin/omd-labs-entry"
     } >"$DF"
-    $RUNTIME build -f "$DF" -t local/omd-s6d-inj -q . >/dev/null
+    $RUNTIME build -f "$DF" -t ${S6_IMAGE_PREFIX}d-inj -q . >/dev/null
     cname=omd-s6d-inj
-    v_run "$cname" local/omd-s6d-inj "$PD" "" -e SITENAME=$SITE $(v_vol "$d" /omd/sites/$SITE z)
-    t=0
-    while (( t < 180 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 2; t=$((t + 2))
-    done
-    code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo running)
+    v_run "$cname" ${S6_IMAGE_PREFIX}d-inj "$PD" "" -e SITENAME=$SITE $(v_vol "$d" /omd/sites/$SITE z)
+    if v_wait_exit "$cname" 180 2; then code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else code=unknown; fi
     v_check "(d-injected) failure at the recovery commit point ? exit 1 (code=$code)" \
         '[ "$code" = "1" ]'
     v_check "(d-injected) the recovery path ran before the commit injection" \
@@ -353,12 +329,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "f" ]; then
     d=$(fx_premarker_incomplete incompsite)
     cname=omd-s6f
     v_run "$cname" "$IMAGE" "$PD" "" -e SITENAME=incompsite $(v_vol "$d" /omd/sites/incompsite z)
-    t=0
-    while (( t < 60 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-    done
-    fcode=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo unknown)
+    if v_wait_exit "$cname" 60 1; then fcode=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else fcode=unknown; fi
     v_check "(f) incomplete pre-marker tree ? actionable exit 1, never adopted/started (code=$fcode)" \
         'set +e; [ '"$fcode"' = 1 ]'
     v_check "(f) data untouched (site.conf still absent, tree unmodified - root probe)" \
@@ -384,12 +355,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
     snap_before=$(g_snap "$d")
     cname=omd-s6g1
     v_run "$cname" "$IMAGE" "$PD" "" -e SITENAME=ambig $(v_vol "$d" /omd/sites/ambig z)
-    t=0
-    while (( t < 60 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-    done
-    g1code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo unknown)
+    if v_wait_exit "$cname" 60 1; then g1code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else g1code=unknown; fi
     snap_after=$(g_snap "$d")
     v_check "(g1) ambiguous identity ? actionable exit 1 (code=$g1code)" \
         '[ "$g1code" = "1" ]'
@@ -440,15 +406,10 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         echo "FROM $IMAGE"
         echo "RUN groupadd -g $FIX_GID occgrp && useradd -u $FIX_UID -g occgrp -M -s /sbin/nologin occupier"
     } >"$DF"
-    $RUNTIME build -f "$DF" -t local/omd-s6g-occ -q . >/dev/null
+    $RUNTIME build -f "$DF" -t ${S6_IMAGE_PREFIX}g-occ -q . >/dev/null
     cname=omd-s6g4
-    v_run "$cname" local/omd-s6g-occ "$PD" "" -e SITENAME=occres $(v_vol "$d" /omd/sites/occres z)
-    t=0
-    while (( t < 60 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-    done
-    g4code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo unknown)
+    v_run "$cname" ${S6_IMAGE_PREFIX}g-occ "$PD" "" -e SITENAME=occres $(v_vol "$d" /omd/sites/occres z)
+    if v_wait_exit "$cname" 60 1; then g4code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else g4code=unknown; fi
     snap_after=$(g_snap "$d")
     v_check "(g4) occupied uid on resume ? exit 1 (code=$g4code)" \
         '[ "$g4code" = "1" ]'
@@ -466,13 +427,8 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
     v_vol_probe "$d" "chown -R $FIX_UID:$FIX_GID /w/etc /w/var /w/local" >/dev/null
     snap_before=$(g_snap "$d")
     cname=omd-s6g5
-    v_run "$cname" local/omd-s6g-occ "$PD" "" -e SITENAME=occadp $(v_vol "$d" /omd/sites/occadp z)
-    t=0
-    while (( t < 60 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-    done
-    g5code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo unknown)
+    v_run "$cname" ${S6_IMAGE_PREFIX}g-occ "$PD" "" -e SITENAME=occadp $(v_vol "$d" /omd/sites/occadp z)
+    if v_wait_exit "$cname" 60 1; then g5code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else g5code=unknown; fi
     snap_after=$(g_snap "$d")
     v_check "(g5) occupied uid/gid on adopt ? exit 1 (code=$g5code)" \
         '[ "$g5code" = "1" ]'
@@ -515,12 +471,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
     snap_before=$(g_snap "$d")
     cname=omd-s6g7
     v_run "$cname" "$IMAGE" "$PD" "" -e SITENAME=badid $(v_vol "$d" /omd/sites/badid z)
-    t=0
-    while (( t < 60 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-    done
-    g7code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo unknown)
+    if v_wait_exit "$cname" 60 1; then g7code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else g7code=unknown; fi
     snap_after=$(g_snap "$d")
     v_check "(g7) malformed recorded identity ? exit 1 (code=$g7code)" \
         '[ "$g7code" = "1" ]'
@@ -544,13 +495,8 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
     v_vol_probe "$d" "chown -R $FIX_UID:$FIX_GID /w/etc /w/var /w/local" >/dev/null
     snap_before=$(g_snap "$d")
     cname=omd-s6g8
-    v_run "$cname" local/omd-s6g-occ "$PD" "" -e SITENAME=staled $(v_vol "$d" /omd/sites/staled z)
-    t=0
-    while (( t < 60 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-    done
-    g8code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo unknown)
+    v_run "$cname" ${S6_IMAGE_PREFIX}g-occ "$PD" "" -e SITENAME=staled $(v_vol "$d" /omd/sites/staled z)
+    if v_wait_exit "$cname" 60 1; then g8code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else g8code=unknown; fi
     snap_after=$(g_snap "$d")
     v_check "(g8) stale marker + foreign gid ? exit 1 (code=$g8code)" \
         '[ "$g8code" = "1" ]'
@@ -576,15 +522,10 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         echo "FROM $IMAGE"
         echo "RUN groupadd -g $FIX_GID occgrp"
     } >"$DF"
-    $RUNTIME build -f "$DF" -t local/omd-s6g-occg -q . >/dev/null
+    $RUNTIME build -f "$DF" -t ${S6_IMAGE_PREFIX}g-occg -q . >/dev/null
     cname=omd-s6g9
-    v_run "$cname" local/omd-s6g-occg "$PD" "" -e SITENAME=gonly $(v_vol "$d" /omd/sites/gonly z)
-    t=0
-    while (( t < 60 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-    done
-    g9code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo unknown)
+    v_run "$cname" ${S6_IMAGE_PREFIX}g-occg "$PD" "" -e SITENAME=gonly $(v_vol "$d" /omd/sites/gonly z)
+    if v_wait_exit "$cname" 60 1; then g9code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else g9code=unknown; fi
     snap_after=$(g_snap "$d")
     v_check "(g9) GID-only foreign collision on resume ? exit 1 (code=$g9code)" \
         '[ "$g9code" = "1" ]'
@@ -609,15 +550,10 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         echo "FROM $IMAGE"
         echo "RUN groupadd -g 1230 g10id"
     } >"$DF"
-    $RUNTIME build -f "$DF" -t local/omd-s6g-invs -q . >/dev/null
+    $RUNTIME build -f "$DF" -t ${S6_IMAGE_PREFIX}g-invs -q . >/dev/null
     cname=omd-s6g10
-    v_run "$cname" local/omd-s6g-invs "$PD" "" -e SITENAME=g10id $(v_vol "$d" /omd/sites/g10id z)
-    t=0
-    while (( t < 60 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-    done
-    g10code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo unknown)
+    v_run "$cname" ${S6_IMAGE_PREFIX}g-invs "$PD" "" -e SITENAME=g10id $(v_vol "$d" /omd/sites/g10id z)
+    if v_wait_exit "$cname" 60 1; then g10code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else g10code=unknown; fi
     snap_after=$(g_snap "$d")
     v_check "(g10) inverse collision (site-named group at wrong gid) ? exit 1 (code=$g10code)" \
         '[ "$g10code" = "1" ]'

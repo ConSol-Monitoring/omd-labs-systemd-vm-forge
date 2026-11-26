@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # S8 - Build-time unit state audit (D8; FR-002/FR-003; N1)
 # site case: is-enabled matrix + no other-site daemons;
-# no-site case (N1): omd-site stays ENABLED, starts as no-op (active),
+# no-site case (N1): the vendor OMD unit stays enabled and active,
 # normal stop + restart cycle works without a site.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"
@@ -62,41 +62,10 @@ v_check "readiness (gate + /auditsite/)" \
 enabled_list=$($RUNTIME exec omd-s8 systemctl list-unit-files --state=enabled --no-legend 2>/dev/null | tr '\n' '; ' || true)
 v_note "enabled unit files (evidence): $enabled_list"
 
-# is-enabled captures: alias units exit 0 (print "alias"); masked/disabled
-# units exit NON-zero (masked=1, disabled=1) - without `|| true` the
-# fallback appends "unknown" as a SECOND line and the value becomes
-# multi-line (EMPIRICAL: pre-alias omd.service captured "masked" + unknown;
-# the sshd capture died on a literal quoted unit name).
-st_omd=$($RUNTIME exec omd-s8 systemctl is-enabled omd.service 2>/dev/null | head -n1 || true)
-st_edge=$($RUNTIME exec omd-s8 systemctl is-enabled $E 2>/dev/null | head -n1 || true)
-st_sshd=$($RUNTIME exec omd-s8 systemctl is-enabled $SSH_UNIT 2>/dev/null | head -n1 || true)
-st_cron=$($RUNTIME exec omd-s8 systemctl is-enabled $C 2>/dev/null | head -n1 || true)
-st_site=$($RUNTIME exec omd-s8 systemctl is-enabled omd-site 2>/dev/null | head -n1 || true)
-st_ready=$($RUNTIME exec omd-s8 systemctl is-enabled omd-ready 2>/dev/null | head -n1 || true)
-v_check "is-enabled (site case): omd.service=alias (got '$st_omd'), $E=enabled ('$st_edge'), $SSH_UNIT=enabled ('$st_sshd'), $C=enabled ('$st_cron'), omd-site=enabled ('$st_site'), omd-ready=enabled ('$st_ready')" \
-    'set +e; [ '"$st_omd"' = alias ] && [ '"$st_edge"' = enabled ] && [ '"$st_sshd"' = enabled ] && [ '"$st_cron"' = enabled ] && [ '"$st_site"' = enabled ] && [ '"$st_ready"' = enabled ]'
-
-# D8 supersession (debate/100-103): omd.service is an ALIAS of omd-site -
-# positive identity checks (same canonical Id + fragment + both names), not
-# the old "masked" assertion. is-enabled alone is not proof of the alias
-# (codex 101 F4): assert the identity via `systemctl show`.
-# NOTE: `systemctl show -p` prints "Property=value" (prefix kept) and Names
-# contains a SPACE - so strip the prefix with cut and test Names as a
-# substring (multi-word values break [ "$x" = y ] comparisons).
-alias_id=$($RUNTIME exec omd-s8 sh -c 'systemctl show omd.service -p Id 2>/dev/null' | head -n1 | cut -d= -f2- || true)
-alias_frag=$($RUNTIME exec omd-s8 sh -c 'systemctl show omd.service -p FragmentPath 2>/dev/null' | head -n1 | cut -d= -f2- || true)
-alias_names=$($RUNTIME exec omd-s8 sh -c 'systemctl show omd.service -p Names 2>/dev/null' | head -n1 | cut -d= -f2- || true)
-alias_load=$($RUNTIME exec omd-s8 sh -c 'systemctl show omd.service -p LoadState 2>/dev/null' | head -n1 | cut -d= -f2- || true)
-alias_symlink=$($RUNTIME exec omd-s8 sh -c 'readlink -f /etc/systemd/system/omd.service 2>/dev/null' || true)
-v_note "omd.service alias (evidence): Id=$alias_id FragmentPath=$alias_frag Names=[$alias_names] LoadState=$alias_load symlink=$alias_symlink"
-v_check "omd.service alias identity (site case): Id=omd-site.service, FragmentPath=/usr/lib/systemd/system/omd-site.service, Names contains both names, /etc alias resolves to the canonical unit" \
-    'set +e; [ '"$alias_id"' = omd-site.service ] && [ '"$alias_frag"' = /usr/lib/systemd/system/omd-site.service ] && case "'"$alias_names"'" in *"omd-site.service"*) ;; *) exit 1;; esac && case "'"$alias_names"'" in *"omd.service"*) ;; *) exit 1;; esac && [ '"$alias_symlink"' = /usr/lib/systemd/system/omd-site.service ]'
-
-# the vendor all-sites unit file is kept (package-owned) but shadowed by the
-# /etc alias at load time - the unit must be LOADED (not masked) and resolve
-# to the canonical omd-site fragment.
-v_check "omd.service not masked/vendor-shadowed (site case): LoadState=loaded (got '$alias_load')" \
-    'set +e; [ '"$alias_load"' = loaded ]'
+v_check "vendor omd unit is enabled and loaded from its package fragment" \
+    '$RUNTIME exec omd-s8 sh -c "test \"\$(systemctl is-enabled omd.service)\" = enabled && test \"\$(systemctl show -p Id --value omd.service)\" = omd.service && test \"\$(systemctl show -p FragmentPath --value omd.service)\" = /usr/lib/systemd/system/omd.service"'
+v_check "required system services and readiness unit are enabled" \
+    'for unit in '"$E"' '"$SSH_UNIT"' '"$C"' omd-ready.service; do state=$($RUNTIME exec omd-s8 systemctl is-enabled "$unit") || exit 1; echo "$unit=$state"; [ "$state" = enabled ] || exit 1; done'
 
 # getty@tty1 disabled (units/README-units.md: plain disable, no mask).
 # is-enabled of a disabled unit exits non-zero (pipefail-unsafe inline),
@@ -212,10 +181,10 @@ v_run omd-s8-none "$IMAGE" "$P" ""
 # captures succeeded): the first exec may land before systemd answers -
 # wait for the readiness gate before capturing (base path, no site).
 v_wait_ready omd-s8-none "$P" / || true
-st_site_ns=$($RUNTIME exec omd-s8-none systemctl is-enabled omd-site 2>/dev/null | head -n1 || echo unknown)
+st_site_ns=$($RUNTIME exec omd-s8-none systemctl is-enabled omd.service 2>/dev/null | head -n1 || echo unknown)
 st_ready_ns=$($RUNTIME exec omd-s8-none systemctl is-enabled omd-ready 2>/dev/null | head -n1 || echo unknown)
-st_active_ns=$($RUNTIME exec omd-s8-none systemctl is-active omd-site 2>/dev/null | head -n1 || echo unknown)
-v_check "N1: no-site: omd-site enabled ('$st_site_ns'), omd-ready enabled ('$st_ready_ns'), omd-site active as no-op ('$st_active_ns')" \
+st_active_ns=$($RUNTIME exec omd-s8-none systemctl is-active omd.service 2>/dev/null | head -n1 || echo unknown)
+v_check "N1: no-site: omd.service enabled ('$st_site_ns'), omd-ready enabled ('$st_ready_ns'), omd.service active as no-op ('$st_active_ns')" \
     'set +e; [ '"$st_site_ns"' = enabled ] && [ '"$st_ready_ns"' = enabled ] && [ '"$st_active_ns"' = active ]'
 
 # codex 90 MAJOR 2 (rework): same guard as the site case - the old body
@@ -233,12 +202,12 @@ v_check "N1: no-site stop -t 30 clean in ${stop_elapsed}s (exit $code, 130/0 not
 $RUNTIME start omd-s8-none
 # codex-87 (g) class: the old body ended `[ "$st" = active ] && exit $rc;
 # exit $rc` - the active-state test was DISCARDED (both branches exit
-# $rc), so a no-site restart with omd-site INACTIVE would have passed
+# $rc), so a no-site restart with OMD INACTIVE would have passed
 # purely on readiness. Now the final command is the combined test
-# (readiness rc AND omd-site active) - v_check counts only the final
+# (readiness rc AND omd.service active) - v_check counts only the final
 # command's status (common.sh:344-350).
 v_check "N1: no-site restart: still enabled, still a no-op, ready again (full cycle)" \
-    'set +e; rt=$(v_wait_ready omd-s8-none '"$P"' /); rc=$?; st=$('"$RUNTIME"' exec omd-s8-none systemctl is-active omd-site 2>/dev/null || echo unknown); echo "ready-time=${rt}s omd-site-active=$st"; [ $rc -eq 0 ] && [ "$st" = active ]'
+    'set +e; rt=$(v_wait_ready omd-s8-none '"$P"' /); rc=$?; st=$('"$RUNTIME"' exec omd-s8-none systemctl is-active omd.service 2>/dev/null || echo unknown); echo "ready-time=${rt}s omd-active=$st"; [ $rc -eq 0 ] && [ "$st" = active ]'
 
 v_teardown omd-s8-none
 v_note "enabled-set audit target: units/README-units.md (T012/T029 assert against it)"

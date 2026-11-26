@@ -1092,6 +1092,32 @@ if [ -d /sys/fs/cgroup ] && [ ! -w /sys/fs/cgroup ]; then
     fatal "FATAL: /sys/fs/cgroup is not writable - the container lacks the capabilities systemd needs. Run with --privileged (documented default) or the reduced recipe: --cap-add=SYS_ADMIN --cap-add=MKNOD --tmpfs=/run --tmpfs=/run/lock --tmpfs=/tmp (README 'Runtime prerequisites'). Host must use cgroup v2."
 fi
 
+# Validate readiness settings before any site or volume mutation.
+[ -s /etc/omd-labs/required-units ] || fatal "FATAL: required-unit manifest is missing or empty"
+if [ "${OMD_READY_TIMEOUT+x}" ]; then
+    ready_raw=$OMD_READY_TIMEOUT
+else
+    ready_raw=120
+fi
+case "$ready_raw" in ''|*[!0-9]*) fatal "FATAL: OMD_READY_TIMEOUT must be decimal seconds from 30 to 3600";; esac
+ready_normalized=$(printf '%s' "$ready_raw" | sed 's/^0*//')
+[ -n "$ready_normalized" ] || ready_normalized=0
+if [ "${#ready_normalized}" -gt 4 ] || [ "$ready_normalized" -lt 30 ] || [ "$ready_normalized" -gt 3600 ]; then
+    fatal "FATAL: OMD_READY_TIMEOUT must be decimal seconds from 30 to 3600"
+fi
+OMD_READY_TIMEOUT=$ready_normalized
+OMD_STRICT_NORMALIZED=off
+if grep -Fxq omd.service /etc/omd-labs/required-units 2>/dev/null; then
+    if [ "${OMD_HEALTH_STRICT+x}" ]; then
+        case "$OMD_HEALTH_STRICT" in on|off) OMD_STRICT_NORMALIZED=$OMD_HEALTH_STRICT;;
+            *) fatal "FATAL: OMD_HEALTH_STRICT must be on or off";; esac
+    fi
+fi
+if ! mkdir -p /run/systemd/system/omd-ready.service.d ||
+   ! printf '[Service]\nTimeoutStartSec=%ss\n' "$((OMD_READY_TIMEOUT + 60))" > /run/systemd/system/omd-ready.service.d/deadline.conf; then
+    fatal "FATAL: unable to configure the readiness watchdog backstop"
+fi
+
 if [ -n "${SITENAME:-}" ]; then
     # (Stage 2, base image) the OMD package MUST be present before ANY site
     # filesystem mutation: the site bootstrap needs the OMD group + the
@@ -1099,7 +1125,7 @@ if [ -n "${SITENAME:-}" ]; then
     # the check a bad SITENAME boot left a PARTIAL /omd/sites/<name> behind
     # before dying (EMPIRICAL 2026-11-14 probe: useradd 'group omd does not
     # exist'). Constant-path test - the wrappers' actual executable is
-    # /usr/bin/omd (omd-site-start: exec /usr/bin/omd), NOT a PATH lookup
+    # /usr/bin/omd, not a PATH lookup
     # (`command -v omd` could be fooled by another program). This runs
     # BEFORE site_resolve (no filesystem mutation either way) and before
     # site_mount (mutation starts at SITE_DIR creation) - the no-site path
@@ -1133,6 +1159,8 @@ write_env() { # write_env <SITE_ACTIVE> <SITE_NAME> <SITE_CUSTOM_APPLIED> [summa
         printf 'SITE_ACTIVE="%s"\n' "$active"
         printf 'SITE_NAME="%s"\n' "$name"
         printf 'SITE_CUSTOM_APPLIED="%s"\n' "$applied"
+        printf 'OMD_READY_TIMEOUT="%s"\n' "$OMD_READY_TIMEOUT"
+        printf 'OMD_HEALTH_STRICT="%s"\n' "$OMD_STRICT_NORMALIZED"
         [ -n "$summary" ] && printf '# SITE_CUSTOM_SUMMARY=%s\n' "$summary"
     } > /run/omd-labs.env
     chmod 0644 /run/omd-labs.env

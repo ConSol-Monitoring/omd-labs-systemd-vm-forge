@@ -46,20 +46,37 @@ function repoVersion() {
 }
 
 function normalize_omd_units() {
-  # Remove the package's all-sites unit enablement and any shadowing alias,
-  # then activate the chassis site controller and supported base units.
-  # Leave the package-owned vendor omd.service file untouched.
-  rm -f /etc/systemd/system/omd.service \
-        /etc/systemd/system/multi-user.target.wants/omd.service
+  # An older image may still have the project controller enabled. Disable it
+  # before restoring the package service so both do not start on the next boot.
+  if [ -f /usr/lib/systemd/system/omd-site.service ] &&
+     grep -Fq 'ExecStart=/usr/local/bin/omd-site-start' /usr/lib/systemd/system/omd-site.service; then
+    systemctl disable omd-site.service
+  fi
+  # Remove the old project's alias without changing the package unit.
+  if [ -L /etc/systemd/system/omd.service ] &&
+     [ "$(readlink -f /etc/systemd/system/omd.service)" = /usr/lib/systemd/system/omd-site.service ]; then
+    rm /etc/systemd/system/omd.service
+  fi
 
   case $1 in
-    rocky)  systemctl enable omd-site.service omd-ready.service sshd httpd crond;;
-    debian) systemctl enable omd-site.service omd-ready.service ssh apache2 cron;;
+    rocky)  units='sshd.service crond.service httpd.service';;
+    debian) units='ssh.service cron.service apache2.service';;
     *) { echo "$1: Unknown OS type!"; exit 1; }
   esac
-
-  test -L /etc/systemd/system/omd.service
-  test "$(readlink -f /etc/systemd/system/omd.service)" = /usr/lib/systemd/system/omd-site.service
+  systemctl enable omd.service omd-ready.service $units
+  # A live installation may already have a running system database. Disabling
+  # it changes the next boot without interrupting that existing service.
+  if [ -e /usr/lib/systemd/system/mariadb.service ] || [ -e /lib/systemd/system/mariadb.service ]; then
+    systemctl disable mariadb.service
+  fi
+  for unit in mariadb.socket mariadb-extra.socket; do
+    if [ -e "/usr/lib/systemd/system/$unit" ] || [ -e "/lib/systemd/system/$unit" ]; then
+      systemctl disable "$unit"
+    fi
+  done
+  mkdir -p /etc/omd-labs
+  printf '%s\n' $units omd.service > /etc/omd-labs/required-units
+  test "$(readlink -f /etc/systemd/system/multi-user.target.wants/omd.service)" = /usr/lib/systemd/system/omd.service
 }
 
 function install_omd_rocky() {
@@ -102,6 +119,12 @@ function install_omd_debian() {
   echo "deb [signed-by=$KEY_FILE] http://labs.consol.de/repo/${REPOVERSION}/debian $(lsb_release -cs) main" > /etc/apt/sources.list.d/labs-consol-${REPOVERSION}.list
   apt-get update
   apt-get install -y ${PACKAGENAME}
+  # Debian's default Exim listener includes ::1, while this image disables
+  # IPv6 on loopback. Preserve customized listener configurations.
+  if grep -Fxq "dc_local_interfaces='127.0.0.1 ; ::1'" /etc/exim4/update-exim4.conf.conf 2>/dev/null; then
+    sed -i "s/^dc_local_interfaces='127.0.0.1 ; ::1'$/dc_local_interfaces='127.0.0.1'/" /etc/exim4/update-exim4.conf.conf
+    update-exim4.conf
+  fi
   apt-get clean
 
   rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*

@@ -345,14 +345,17 @@ Use the same tools you would use in an OMD VM:
 ```bash
 podman exec omd-lab systemctl status omd
 podman exec omd-lab systemctl restart omd
-podman exec omd-lab journalctl -u omd-site --no-pager -n 40
+podman exec omd-lab journalctl -u omd --no-pager -n 40
 podman exec omd-lab omd status lab
 ```
 
-`omd` is an alias of `omd-site.service`. Its **`active (exited)`** state is
-normal: the unit ran `omd start`. For current daemon health, use
-`omd status lab`; the unit's cached state does not detect a later daemon
-crash. Use the canonical `omd-site` name when querying its journal.
+`omd.service` is the unmodified package service. It starts all sites whose
+OMD `AUTOSTART` setting is on and stops them during shutdown. Its
+**`active (exited)`** state records the unit's startup, not ongoing component
+health; use `omd status lab` to inspect a site. Change per-site autostart
+with `omd config <site> set AUTOSTART off` while that site is stopped.
+Stopping or restarting `omd.service` affects all eligible sites, including
+sites other than the one named by `SITENAME`.
 
 The system Apache is the HTTPS front end; each OMD site has its own web
 backend. Rocky uses unit names `httpd`, `sshd`, and `crond`; Debian uses
@@ -586,8 +589,8 @@ The old `APACHE_CMD`, `ANSIBLE_DROPIN`, `ANSIBLE_CONFIG`,
 `ANSIBLE_VERBOSITY`, and `OMD_CONTAINER_MODE` startup controls are retired.
 Ansible is still installed for explicit use. Use `exec` or SSH in place of
 the old `shell`, `bash`, and `bashvol` Make targets. Older systemd images
-may show `omd.service` as masked; use `omd-site` there, or replace the
-container with a current image to get the alias.
+may use a single-site alias or mask the package service; review their unit
+configuration before replacing them with an image that uses vendor lifecycle.
 
 ## Internals
 
@@ -630,9 +633,6 @@ update, install, and cleanup steps remain in place.
 
 #### Advanced: install OMD into a running base container
 
-A manually created site is not managed by the startup wrapper: **stop it
-with `omd stop <name>` before stopping the container**.
-
 The base image ships `scripts/install_omd.sh` at `/root/install_omd.sh`. Run it
 as root to refresh the selected repository and install OMD. For example, on a
 Rocky base container:
@@ -649,12 +649,12 @@ omd status manual
 ```
 
 `systemctl daemon-reload` is required for a live install because systemd is
-already running. The installer does not run it, so the same script works in
-image builds where no systemd manager is active. The startup state remains
-“no selected site”; the wrapper unit will not manage this manually created
-site. Stop it with `omd stop manual` before stopping or restarting the
-container. For automatic site lifecycle, install at image build time and run
-with `SITENAME` instead.
+already running. The installer enables the vendor unit for the next boot.
+To start all eligible sites immediately after creating them, run
+`systemctl start omd.service`; the current boot's readiness decision is not
+rerun. On restart, OMD starts all sites with AUTOSTART enabled. If system
+MariaDB was already running during installation, it is left running; it is
+disabled for subsequent boots.
 
 ### Before systemd: select, create, or restore the site
 
@@ -696,18 +696,14 @@ calls. Failures record `entry-fatal` when possible and exit before init.
 
 ### Handoff to PID 1 and service ownership
 
-The bootstrap copies validated SSH keys, writes `SITE_ACTIVE`, `SITE_NAME`,
-and `SITE_CUSTOM_APPLIED` to `/run/omd-labs.env`, starts a log forwarder,
-and finally **execs `/sbin/init`**. Systemd now owns PID 1 and the container
-lifetime. The environment file passes resolved state to the site wrappers;
-these internal variables are not user-facing startup controls.
-
-`omd-site.service` is a `Type=oneshot`, `RemainAfterExit=yes` unit. Its
-wrappers call `omd start/stop <site>` only when a site is selected; otherwise
-they do nothing. `Alias=omd.service` and build-time enablement provide the
-familiar service name without running a second all-sites controller. The
-vendor unit file remains package-owned but is shadowed by this alias.
-Apache, SSH, and cron run as separate systemd services.
+The bootstrap copies validated SSH keys, writes the resolved site and
+readiness settings to `/run/omd-labs.env`, starts a log forwarder, and execs
+`/sbin/init`. The package's unchanged `omd.service` owns site startup and
+shutdown. Apache, SSH, and cron run as separate systemd services.
+Debian's default Exim listener uses IPv4 loopback because the image disables
+IPv6 there; locally submitted mail and the queue runner remain available.
+Customized Exim listeners are preserved. Rocky has no system mail transport
+by default; configure one if notifications need it.
 
 Podman's `--systemd=always` provides the runtime tmpfs mounts (`/run`,
 `/run/lock`, `/tmp`, and `/var/lib/journal`) and writable cgroup setup for
@@ -717,29 +713,48 @@ no `--systemd` switch; the documented invocation uses privileged mode.
 
 ### Startup readiness and failures
 
-`omd-ready.service` runs after the site, Apache, and SSH startup jobs.
-It uses ordering (`After=`) without hard dependencies so it can inspect a
-failed service instead of having its own job cancelled before inspection.
-The probe checks unit states, TCP reachability on 443 and 22, and, for an
-active site, `omd status`, HTTPS `/<site>/`, and selected component listeners.
+`omd-ready.service` starts independently of the services it watches. It
+checks SSH, cron and system Apache in both images, plus the package OMD
+service in the OMD image. Readiness uses systemd states; it does not require
+port or HTTPS probes. A missing, masked or failed required unit fails startup;
+a disabled SSH, cron or Apache that stays inactive reaches the deadline.
 
-The site start job has a **90-second timeout**. The readiness probe has
-its own **120-second window**, backed by a **150-second systemd timeout**
-if the probe hangs. Only the ready unit has `FailureAction=exit`:
-startup failure terminates the container, while a later service crash leaves
-it available for diagnosis. Successful readiness remains cached.
+By default, an active `omd.service` is sufficient even if a site component has
+failed. Set `OMD_HEALTH_STRICT=on` to additionally check OMD's own status.
+When `SITENAME` is set, strict mode checks that site; otherwise it checks all
+sites with `AUTOSTART=on`. No eligible sites is a successful empty selection.
+A named site with AUTOSTART off is still checked and fails if its reported
+services remain stopped. `OMD_HEALTH_STRICT` accepts `on` or `off`, defaults
+to `off` when unset, and rejects an empty or invalid value in an OMD image.
+The base image ignores it; a live-installed image honors it on its next boot.
 
-Before exiting, the probe attempts site cleanup and records a bounded
-`/var/log/omd-labs/fatal-reason`, a journal excerpt, and container-log output.
-The forwarder carries journal messages to the container log pipe; failure
-of that channel does not control whether the container exits.
+For example, start a named site with strict checks and a longer deadline:
 
-Exit meanings are: **1** for bootstrap/readiness failure, **2** for the
-probe's readiness deadline, and **255** for the observed systemd backstop
-when a hung probe is killed. Stop outcomes are described under
-[Manage services](#manage-services). The image sets
-`STOPSIGNAL SIGRTMIN+3`, so normal runtime stop commands ask systemd to
-halt and stop units in order.
+```bash
+podman run --name omd-strict --privileged --systemd=always -d \
+  -e SITENAME=demo -e OMD_HEALTH_STRICT=on -e OMD_READY_TIMEOUT=180 \
+  "$IMAGE"
+podman exec omd-strict systemctl is-active omd-ready
+```
+
+An operator may disable `omd.service` to skip OMD and site checks on the next
+boot: `systemctl disable omd.service`. A masked or failed unit is an error,
+not an operator-disabled service. The installer enables the unit again on
+reinstallation.
+
+`OMD_READY_TIMEOUT` sets the watchdog deadline in whole seconds from 30 to
+3600, default 120, measured from watchdog start. An empty or invalid value
+fails before site or volume changes. A transient systemd backstop exceeds the
+deadline. A required-unit failure or persistent strict status error exits 1;
+a startup or probe timeout exits 2. A hung watchdog is a separate systemd
+failure. Successful readiness remains cached, so a later service failure does
+not terminate the container. The probe records a fatal reason and attempts a
+bounded copy to the container log before failure.
+The watchdog records the fatal decision before shutdown. Other services may
+still delay the container's exit while systemd stops them.
+
+`STOPSIGNAL SIGRTMIN+3` asks systemd to stop services in order. See
+[Manage services](#manage-services) for normal stop outcomes.
 
 ### How tmpfs works
 

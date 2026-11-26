@@ -62,6 +62,8 @@ echo "### runner: scenario=$SCEN distro=$DISTRO tag=$TAG image=$IMAGE runtime=$R
 # v_suite_label at every suite creation site and (2) the staleness proof of
 # v_precleanup (the lock above): a suite-labeled container started after
 # this run's lock is THIS run's and is never touched.
-v_precleanup
+if [ "${OMD_VERIFY_SKIP_PRECLEANUP:-0}" != 1 ]; then
+    v_precleanup
+fi
 bash "$VER_DIR/scenarios/$SCEN.sh" ${4:-}
 exit $?

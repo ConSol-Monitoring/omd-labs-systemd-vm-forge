@@ -16,7 +16,7 @@ set -euo pipefail
 export READY_DEADLINE="${READY_DEADLINE:-420}"
 
 BASE_IMAGE=$(v_base_image "$DISTRO" "$TAG")
-DERIVED="local/omd-labs-systemd-vm-s11b-$DISTRO:latest"
+DERIVED="${S11B_DERIVED:-local/omd-labs-systemd-vm-s11b-$DISTRO:latest}"
 P=$(v_port s11b)
 SSH_P=$((P + 1))
 E=$EDGE_UNIT
@@ -34,17 +34,15 @@ cat > "$DFILE" <<DEREOF
 FROM $BASE_IMAGE
 ADD ./scripts/install_omd.sh /tmp/install_omd.sh
 RUN chmod +x /tmp/install_omd.sh && /tmp/install_omd.sh $DISTRO latest
-RUN test -L /etc/systemd/system/omd.service \
-    && test "\$(readlink -f /etc/systemd/system/omd.service)" = /usr/lib/systemd/system/omd-site.service \
-    && test -L /etc/systemd/system/multi-user.target.wants/omd-site.service \
-    && test ! -e /etc/systemd/system/multi-user.target.wants/omd.service
+RUN test "\$(systemctl is-enabled omd.service)" = enabled \
+    && test "\$(readlink -f /etc/systemd/system/multi-user.target.wants/omd.service)" = /usr/lib/systemd/system/omd.service
 DEREOF
 v_check "build derived image (base + stable OMD package from the base's repos)" \
     '"$RUNTIME" build --quiet -t '"$DERIVED"' -f '"$DFILE"' . && rm -f '"$DFILE"''
 
 v_run omd-s11b "$DERIVED" "$P" "$SSH_P" -e SITENAME=s11b
 
-v_check "site readiness within bound (gate active + /s11b 2xx/3xx)" \
+v_check "gate and site web availability within bound (gate active + /s11b 2xx/3xx)" \
     '(set +e; rt=$(v_wait_ready omd-s11b '"$P"' "/s11b"); rc=$?; echo "ready-time=${rt}s rc=$rc"; exit $rc)'
 
 v_check "omd is now present (installed from the base's repos)" \

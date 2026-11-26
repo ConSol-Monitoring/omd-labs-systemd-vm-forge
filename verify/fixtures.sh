@@ -180,7 +180,7 @@ fx_golden() { # fx_golden <distro> <site>
     # rebuild on the next call
     timeout 60 $RUNTIME stop -t 30 "$gname" >/dev/null 2>&1 || true
     local gcode
-    gcode=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$gname" 2>/dev/null || echo unknown)
+    gcode=$(v_exited_code "$gname" 2>/dev/null || echo unknown)
     if [ "$gcode" != "0" ] && [ "$gcode" != "130" ]; then
         echo "fx_golden: golden stop was UNCLEAN (code=$gcode) - invalidating (next call rebuilds)" >&2
         $RUNTIME logs "$gname" 2>&1 | tail -10 >&2

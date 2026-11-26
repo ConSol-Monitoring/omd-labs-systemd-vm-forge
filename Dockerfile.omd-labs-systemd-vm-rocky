@@ -128,57 +128,14 @@ STOPSIGNAL SIGRTMIN+3
 # the v2 scripts (packaging contract — plan.md Project Structure)
 COPY scripts/omd-labs-entry /usr/local/bin/omd-labs-entry
 COPY scripts/omd-ready-check /usr/local/bin/omd-ready-check
-COPY scripts/omd-site-start /usr/local/bin/omd-site-start
-COPY scripts/omd-site-stop /usr/local/bin/omd-site-stop
 COPY scripts/omd-labs-forwarder /usr/local/bin/omd-labs-forwarder
-RUN chmod 0755 /usr/local/bin/omd-labs-entry /usr/local/bin/omd-ready-check /usr/local/bin/omd-site-start /usr/local/bin/omd-site-stop /usr/local/bin/omd-labs-forwarder
+RUN chmod 0755 /usr/local/bin/omd-labs-entry /usr/local/bin/omd-ready-check /usr/local/bin/omd-labs-forwarder
 
-# the two v2 service units. The ready gate's edge unit is distro-specific:
-# @EDGE_UNIT@ is substituted here (units/README-units.md — the
-# documented T011 choice).
-COPY units/*.service /usr/lib/systemd/system/
-RUN sed -i -e 's/@EDGE_UNIT@/httpd.service/' -e 's/@SSH_UNIT@/sshd.service/' /usr/lib/systemd/system/omd-ready.service
-
-# build-time unit state (research.md D8, superseded 2026-11-13 by
-# specs/001-systemd-vm-startup/debate/100-103 — the mask was a UX defect:
-# `systemctl status omd` reported masked/dead while the site runs):
-# - the generic all-sites omd.service is NOT masked: omd-site.service
-#   carries Alias=omd.service (units/omd-site.service [Install] — the
-#   shipped unit, like reboot.target's Alias=ctrl-alt-del.target), so
-#   `systemctl status omd` reflects the selected site (single-active-site
-#   contract, same controller). Mechanism notes:
-#     (1) `systemctl enable omd-site.service` (below) creates BOTH the
-#         canonical wants symlink and the /etc alias symlink
-#         /etc/systemd/system/omd.service -> omd-site.service.
-#     (2) the Alias= is INERT until enablement — an unactivated Alias=
-#         resolves to nothing (debate/101 F3), hence the loud build-time
-#         assertion below;
-#     (3) systemd 252 (Rocky 9) has no `systemctl enable --alias` — the
-#         unit-file Alias= is the version-independent mechanism
-#         (debate/102 E4).
-#   On the OMD stage the package pre-enables omd.service (a
-#   multi-user.target.wants/omd.service symlink to the vendor all-sites
-#   unit) — the OMD stage drops it (its vendor-cleanup RUN) so the
-#   enabled-set audit stays exact; the /etc alias shadows the vendor unit
-#   at load time, so the vendor file (package-owned) stays untouched.
-#   `journalctl -u omd` yields no entries — filter on omd-site (debate/102
-#   E5).
-# - getty@tty1 is disabled (container console model — no getty in a container)
-# - omd-site + omd-ready are ENABLED (offline enable creates the
-#   multi-user.target.wants/ symlinks + the omd.service alias); sshd stays
-#   pre-enabled by the common deps, httpd + crond by the edge RUN above.
-# Order matters [EMPIRICAL]: `systemctl enable` refuses to create an alias
-# when /etc/systemd/system/omd.service already exists — so UNMASK FIRST.
-RUN rm -f /etc/systemd/system/omd.service \
-          /etc/systemd/system/multi-user.target.wants/omd.service
-RUN systemctl disable getty@tty1.service
-RUN systemctl enable omd-site.service omd-ready.service
-# loud build-time assertion (C2 style): the alias must be a symlink to the
-# canonical unit. An unactivated Alias= or a leftover mask would silently
-# break the `systemctl status omd` contract (debate/101 F3).
-RUN test -L /etc/systemd/system/omd.service \
-    && test "$(readlink -f /etc/systemd/system/omd.service)" \
-         = /usr/lib/systemd/system/omd-site.service
+# The base watchdog checks only its distribution's required services.
+COPY units/omd-ready.service /usr/lib/systemd/system/
+RUN mkdir -p /etc/omd-labs && printf 'sshd.service\ncrond.service\nhttpd.service\n' > /etc/omd-labs/required-units \
+    && systemctl disable getty@tty1.service \
+    && systemctl enable omd-ready.service sshd.service crond.service httpd.service
 
 CMD ["/usr/local/bin/omd-labs-entry"]
 

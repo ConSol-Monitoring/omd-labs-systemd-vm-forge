@@ -23,8 +23,8 @@ v_note "base image: $BASE_IMAGE (edge unit $E, expect no-site HTTP $EXPECT)"
 
 v_run omd-s11a "$BASE_IMAGE" "$P" "$SSH_P"
 
-v_check "base readiness within bound (gate active + 443 answers)" \
-    '(set +e; rt=$(v_wait_ready omd-s11a '"$P"' "/"); rc=$?; echo "ready-time=${rt}s rc=$rc"; exit $rc)'
+v_check "base readiness within bound (gate active)" \
+    '(set +e; rt=$(v_wait_gate omd-s11a); rc=$?; echo "ready-time=${rt}s rc=$rc"; exit $rc)'
 
 v_check "omd-ready + $E + $SSH_UNIT all active" \
     'r=$('"$RUNTIME"' exec omd-s11a systemctl is-active omd-ready) || exit 1; e=$('"$RUNTIME"' exec omd-s11a systemctl is-active '"$E"') || exit 1; s=$('"$RUNTIME"' exec omd-s11a systemctl is-active '"$SSH_UNIT"') || exit 1; echo "ready=$r edge=$e ssh=$s"; [ "$r" = active ] && [ "$e" = active ] && [ "$s" = active ]'
@@ -32,7 +32,7 @@ v_check "omd-ready + $E + $SSH_UNIT all active" \
 v_check "edge answers the EXACT no-site code ($EXPECT) on 443" \
     '_c=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 5 "https://127.0.0.1:'"$P"'/"); echo "code=$_c"; [ "$_c" = '"$EXPECT"' ]'
 
-v_check "ss (the ready-gate probe tool) is PRESENT - a named cause, not a silent 120 s deadline" \
+v_check "ss is available for independent network diagnostics" \
     '"$RUNTIME" exec omd-s11a sh -c "command -v ss >/dev/null || { echo ss-missing; exit 1; }" && echo "ss at: $("$RUNTIME" exec omd-s11a sh -c "command -v ss")"'
 
 v_check "the omd binary is ABSENT (OMD-less chassis)" \
@@ -41,8 +41,8 @@ v_check "the omd binary is ABSENT (OMD-less chassis)" \
 v_check "sshd reachable from host on $SSH_P" \
     'v_ssh_alive "$SSH_P"'
 
-v_check "omd.service resolves to the omd-site alias" \
-    '_a=$('"$RUNTIME"' exec omd-s11a sh -c "readlink -f /etc/systemd/system/omd.service 2>/dev/null || echo none"); echo "alias -> $_a"; case "$_a" in */omd-site.service) ;; *) exit 1;; esac'
+v_check "base required-unit manifest excludes OMD" \
+    '"$RUNTIME" exec omd-s11a sh -c "test -s /etc/omd-labs/required-units && ! grep -Fxq omd.service /etc/omd-labs/required-units && test ! -e /etc/systemd/system/omd.service"'
 
 v_check "both labs.consol.de channels configured (stable + testing)" \
     'if [ "$DISTRO" = rocky ]; then '"$RUNTIME"' exec omd-s11a sh -c "dnf -q repolist --enabled | grep -q labs_consol_stable && dnf -q repolist --enabled | grep -q labs_consol_testing"; else '"$RUNTIME"' exec omd-s11a sh -c "test -f /etc/apt/sources.list.d/labs-consol-stable.list && test -f /etc/apt/sources.list.d/labs-consol-testing.list"; fi'

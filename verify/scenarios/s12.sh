@@ -71,6 +71,7 @@
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"
 . "$VER_DIR/fixtures.sh"
+S12_IMAGE_PREFIX=${S12_IMAGE_PREFIX:-local/omd-s12}
 
 P=$(v_port s12)
 SITE=s12
@@ -109,7 +110,7 @@ B64_WRONG=$(printf '%s' "omdadmin:definitely-not-the-pw" | base64 -w0)
 # ---- (a) fresh site + OMD_ADMIN_PASSWORD -> ready, credential applied ----
 v_note "--- (a) fresh + pw"
 v_run omd-s12a "$IMAGE" "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$VOLDIR" /omd/sites/$SITE z)
-v_check "(a) readiness (gate active + /$SITE/ answers 302/200)" \
+v_check "(a) gate and web availability (gate active + /$SITE/ answers 302/200)" \
     'set +e; rt=$(v_wait_ready omd-s12a '"$P"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 # the owner is the entry's DETERMINISTICALLY ALLOCATED account (not root):
 # the runuser-HOME proof is the PATH itself (the tool writes ~/etc/htpasswd
@@ -141,7 +142,7 @@ VOLDIR_B="$FIXDIR/s12b-site"
 mkdir -p "$VOLDIR_B"
 v_vol_wipe "$VOLDIR_B" || true
 v_run omd-s12b "$IMAGE" "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_B" $(v_vol "$VOLDIR_B" /omd/sites/$SITE z)
-v_check "(b) readiness" \
+v_check "(b) gate and web availability" \
     'set +e; rt=$(v_wait_ready omd-s12b '"$P"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 v_check "(b) login with the EXACT verbatim value succeeds (leading/trailing space + metacharacters)" \
     'set +e; wc=$(curl -sk -H "Authorization: Basic '"$B64_B"'" -o /dev/null -w "%{http_code}" --max-time 8 "https://127.0.0.1:'"$P"'/'"$SITE"'/thruk/"); echo "exact=$wc"; [ "$wc" = 200 ]'
@@ -156,7 +157,7 @@ v_note "--- (c) replacement, stored wins (fresh container on the (a) volume)"
 ht_hash=$(v_vol_probe "$VOLDIR" "grep -x 'omdadmin:.*' /w/etc/htpasswd")
 ht_ck_before=$(v_vol_probe "$VOLDIR" "sha256sum /w/etc/htpasswd" | cut -d' ' -f1)
 v_run omd-s12c "$IMAGE" "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_C" $(v_vol "$VOLDIR" /omd/sites/$SITE z)
-v_check "(c) readiness (resume, gate active + /$SITE/)" \
+v_check "(c) gate and web availability (resume, gate active + /$SITE/)" \
     'set +e; rt=$(v_wait_ready omd-s12c '"$P"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 v_check "(c) log shows 'resumed existing site $SITE' (row 2, no re-creation)" \
     '_lg=$($RUNTIME logs omd-s12c 2>/dev/null); case "$_lg" in *"resumed existing site $SITE"*) ;; *) exit 1;; esac'
@@ -185,7 +186,7 @@ VOLDIR_D="$FIXDIR/s12d-site"
 mkdir -p "$VOLDIR_D"
 v_vol_wipe "$VOLDIR_D" || true
 v_run omd-s12d "$IMAGE" "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD= $(v_vol "$VOLDIR_D" /omd/sites/$SITE z)
-v_check "(d) readiness" \
+v_check "(d) gate and web availability" \
     'set +e; rt=$(v_wait_ready omd-s12d '"$P"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 v_check "(d) NO notice (the exactly-empty value is a no-op, no setter invocation; hardened read)" \
     '_lg=$($RUNTIME logs omd-s12d 2>/dev/null) || exit 1; case "$_lg" in *"omd-labs-entry:"*) ;; *) exit 1;; esac; n=$(echo "$_lg" | grep -Fc "$NOTICE" || true); [ "$n" = 0 ]'
@@ -206,7 +207,7 @@ v_teardown omd-s12d
 v_note "--- (i) recovery, tree-only (create --reuse branch)"
 d=$(fx_d6_interrupted "$SITE" tree-only)
 v_run omd-s12i "$IMAGE" "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$d" /omd/sites/$SITE z)
-v_check "(i) readiness (recovery completes, gate active + /$SITE/)" \
+v_check "(i) gate and web availability (recovery completes, gate active + /$SITE/)" \
     'set +e; rt=$(v_wait_ready omd-s12i '"$P"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 v_check "(i) recovery banner present" \
     'v_wait_log omd-s12i "recovery complete - resumed existing site '"$SITE"'"'
@@ -242,7 +243,7 @@ old_hash=$(v_vol_probe "$d2" "grep -x 'omdadmin:.*' /w/etc/htpasswd")
 # $ (a $$ there would expand to the PID - the WRONG escape)
 old_hash_eval=$(printf '%s' "$old_hash" | sed 's/\$/\\$/g')
 v_run omd-s12ii "$IMAGE" "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$d2" /omd/sites/$SITE z)
-v_check "(ii) readiness" \
+v_check "(ii) gate and web availability" \
     'set +e; rt=$(v_wait_ready omd-s12ii '"$P"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 v_check "(ii) recovery banner + the version-link re-registration line" \
     'v_wait_log omd-s12ii "recovery: creation had completed (version link) - re-registered"'
@@ -275,7 +276,7 @@ d3=$(fx_persisted_stale_marker "$SITE")
 v_vol_probe "$d3" "htpasswd -b /w/etc/htpasswd omdadmin $PW_D" >/dev/null
 ht3_before=$(v_vol_probe "$d3" "sha256sum /w/etc/htpasswd" | cut -d' ' -f1)
 v_run omd-s12iii "$IMAGE" "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_C" $(v_vol "$d3" /omd/sites/$SITE z)
-v_check "(iii) readiness (resume, not recovery)" \
+v_check "(iii) gate and web availability (resume, not recovery)" \
     'set +e; rt=$(v_wait_ready omd-s12iii '"$P"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 v_check "(iii) log shows 'resumed existing site $SITE' (persisted row, not re-creation)" \
     '_lg=$($RUNTIME logs omd-s12iii 2>/dev/null); case "$_lg" in *"resumed existing site $SITE"*) ;; *) exit 1;; esac'
@@ -303,7 +304,7 @@ fx_real_site_tree "$SITE" "$FIX_UID" "$FIX_GID" "$d4"
 v_vol_probe "$d4" "htpasswd -b /w/etc/htpasswd omdadmin $PW_D" >/dev/null
 ht4_before=$(v_vol_probe "$d4" "sha256sum /w/etc/htpasswd" | cut -d' ' -f1)
 v_run omd-s12iv "$IMAGE" "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_C" $(v_vol "$d4" /omd/sites/$SITE z)
-v_check "(iv) readiness (adopt path starts the site)" \
+v_check "(iv) gate and web availability (adopt path starts the site)" \
     'set +e; rt=$(v_wait_ready omd-s12iv '"$P"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 v_check "(iv) prominent 'adopted existing site' banner" \
     'v_wait_log omd-s12iv "adopted existing site '"$SITE"' (no init marker - legacy/pre-marker volume)"'
@@ -336,18 +337,13 @@ DFJ="$FIXDIR/Dockerfile-s12-fresh-inj"
     echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT_FRESH" /usr/local/bin/omd-labs-entry)" -eq 1'
     echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT_FRESH$/a echo \"FATAL: step failed (rc=99): set omdadmin web password\" >&2; { mkdir -p /var/log/omd-labs; echo \"FATAL: step failed (rc=99): set omdadmin web password\" > /var/log/omd-labs/entry-fatal; } 2>/dev/null; touch /var/log/omd-labs/.s12-fresh-inj 2>/dev/null; exit 1   # TEST-ONLY injected failure at the fresh credential step (pre-commit)' /usr/local/bin/omd-labs-entry"
 } >"$DFJ"
-$RUNTIME build -f "$DFJ" -t local/omd-s12-fresh-inj -q . >/dev/null
+$RUNTIME build -f "$DFJ" -t ${S12_IMAGE_PREFIX}-fresh-inj -q . >/dev/null
 d5="$FIXDIR/s12inj-fresh"
 mkdir -p "$d5"
 v_vol_wipe "$d5" || true
 cname=omd-s12j-inj
-v_run "$cname" local/omd-s12-fresh-inj "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$d5" /omd/sites/$SITE z)
-t=0
-while (( t < 180 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 2; t=$((t + 2))
-done
-code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo running)
+v_run "$cname" ${S12_IMAGE_PREFIX}-fresh-inj "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$d5" /omd/sites/$SITE z)
+if v_wait_exit "$cname" 180 2; then code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else code=unknown; fi
 v_check "(j) failure at the fresh credential step ? exit 1 (code=$code)" \
     '[ "$code" = "1" ]'
 v_check "(j) the fresh path ran before the commit injection" \
@@ -386,18 +382,13 @@ DFK="$FIXDIR/Dockerfile-s12-rec-inj"
     echo 'RUN test "$(grep -Fxc "    # OMD_LABS_PRE_COMMIT_RECOVERY" /usr/local/bin/omd-labs-entry)" -eq 1'
     echo "RUN sed -i '/^    # OMD_LABS_PRE_COMMIT_RECOVERY$/a echo \"FATAL: step failed (rc=99): set omdadmin web password\" >&2; { mkdir -p /var/log/omd-labs; echo \"FATAL: step failed (rc=99): set omdadmin web password\" > /var/log/omd-labs/entry-fatal; } 2>/dev/null; touch /var/log/omd-labs/.s12-rec-inj 2>/dev/null; exit 1   # TEST-ONLY injected failure at the recovery credential step (pre-commit)' /usr/local/bin/omd-labs-entry"
 } >"$DFK"
-$RUNTIME build -f "$DFK" -t local/omd-s12-rec-inj -q . >/dev/null
+$RUNTIME build -f "$DFK" -t ${S12_IMAGE_PREFIX}-rec-inj -q . >/dev/null
 # the recovery pre-state: INPROG-only, version link ABSENT (create --reuse
 # branch) - the same fixture shape as (i)
 d6=$(fx_d6_interrupted "$SITE" tree-only)
 cname=omd-s12k-inj
-v_run "$cname" local/omd-s12-rec-inj "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$d6" /omd/sites/$SITE z)
-t=0
-while (( t < 180 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 2; t=$((t + 2))
-done
-code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo running)
+v_run "$cname" ${S12_IMAGE_PREFIX}-rec-inj "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$d6" /omd/sites/$SITE z)
+if v_wait_exit "$cname" 180 2; then code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else code=unknown; fi
 v_check "(k) failure at the recovery credential step ? exit 1 (code=$code)" \
     '[ "$code" = "1" ]'
 v_check "(k) the recovery path ran before the commit injection" \
@@ -476,18 +467,13 @@ cat >"$DFT" <<S12DF
 FROM $IMAGE
 RUN V=\$(readlink -f /opt/omd/versions/default) && test -x "\$V/bin/set_admin_password" && printf '#!/bin/bash\nprintf s12-toolfault > \$HOME/.s12-toolfault-mark 2>/dev/null\necho s12-tool-fault\nexit 99\n' > "\$V/bin/set_admin_password"
 S12DF
-$RUNTIME build -f "$DFT" -t local/omd-s12-tool-fault -q . >/dev/null
+$RUNTIME build -f "$DFT" -t ${S12_IMAGE_PREFIX}-tool-fault -q . >/dev/null
 d7="$FIXDIR/s12-toolfault-l"
 mkdir -p "$d7"
 v_vol_wipe "$d7" || true
 cname=omd-s12l-tool
-v_run "$cname" local/omd-s12-tool-fault "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$d7" /omd/sites/$SITE z) || exit 1
-t=0
-while (( t < 180 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 2; t=$((t + 2))
-done
-code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo running)
+v_run "$cname" ${S12_IMAGE_PREFIX}-tool-fault "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$d7" /omd/sites/$SITE z) || exit 1
+if v_wait_exit "$cname" 180 2; then code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else code=unknown; fi
 v_check "(l) the real tool failure -> exit 1 (code=$code)" \
     '[ "$code" = "1" ]'
 # the named cause is PRODUCTION text (run_bounded :102), not test-authored
@@ -535,18 +521,13 @@ cat >"$DHT" <<S12DF
 FROM $IMAGE
 RUN V=\$(readlink -f /opt/omd/versions/default) && test -x "\$V/bin/set_admin_password" && printf '#!/bin/bash\nprintf s12-toolhang > \$HOME/.s12-toolhang-mark\nsleep 45\nexit 130\n' > "\$V/bin/set_admin_password"
 S12DF
-$RUNTIME build -f "$DHT" -t local/omd-s12-tool-hang -q . >/dev/null
+$RUNTIME build -f "$DHT" -t ${S12_IMAGE_PREFIX}-tool-hang -q . >/dev/null
 d8="$FIXDIR/s12-toolfault-m"
 mkdir -p "$d8"
 v_vol_wipe "$d8" || true
 cname=omd-s12m-tool
-v_run "$cname" local/omd-s12-tool-hang "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$d8" /omd/sites/$SITE z) || exit 1
-t=0
-while (( t < 180 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 2; t=$((t + 2))
-done
-code=$($RUNTIME inspect -f '{{.State.ExitCode}}' "$cname" 2>/dev/null || echo running)
+v_run "$cname" ${S12_IMAGE_PREFIX}-tool-hang "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$d8" /omd/sites/$SITE z) || exit 1
+if v_wait_exit "$cname" 180 2; then code=$(v_exited_code "$cname" 2>/dev/null || echo unknown); else code=unknown; fi
 v_check "(m) the real tool timeout -> exit 1 (code=$code)" \
     '[ "$code" = "1" ]'
 v_check "(m) the timed-out tool body was reached (durable volume mark)" \
@@ -574,7 +555,7 @@ v_teardown "$cname"
 # sets the value, the creation commits.
 v_note "--- (n) retry after the real (l) failure: the normal image completes the creation"
 v_run omd-s12n-retry "$IMAGE" "$P" "" -e SITENAME=$SITE -e OMD_ADMIN_PASSWORD="$PW_A" $(v_vol "$d7" /omd/sites/$SITE z) || exit 1
-v_check "(n) readiness (recovery completes, gate active + /$SITE/)" \
+v_check "(n) gate and web availability (recovery completes, gate active + /$SITE/)" \
     'set +e; rt=$(v_wait_ready omd-s12n-retry '"$P"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 v_check "(n) the value is now the effective credential (login 200)" \
     'set +e; wc=$(curl -sk -H "Authorization: Basic '"$B64_A"'" -o /dev/null -w "%{http_code}" --max-time 8 "https://127.0.0.1:'"$P"'/'"$SITE"'/thruk/"); echo "with-cred=$wc"; [ "$wc" = 200 ]'

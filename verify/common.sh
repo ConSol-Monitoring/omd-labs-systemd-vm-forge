@@ -11,10 +11,8 @@
 #   - stop: <rt> stop -t 30 / <rt> stop --stop-timeout 30
 #   - host ports: 18451..18461, one unique port per scenario; scenario runs are
 #     NEVER concurrent (the runner is a single sequential process)
-#   - readiness polling: bounded by the COMPLETE documented end-to-end bound
-#     (360 s - incl. the 150 s unit backstop), NOT the 120 s gate window;
-#     success only on verified conditions (omd-ready active AND listeners/UI);
-#     a timed-out loop is a FAIL
+#   - readiness polling is bounded and checks omd-ready directly. Separate
+#     functional helpers may additionally wait for HTTPS or SSH availability.
 #   - SELinux-Enforcing hosts: volume mounts carry :z
 
 VER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -115,10 +113,38 @@ v_stop() { # v_stop <name> -> prints the stop exit code (0 = clean runtime stop)
     echo "$rc"
 }
 
-# container exit code (0 for a running container is NOT returned - the call
-# fails; scenarios check liveness first via v_running)
 v_exited_code() { # v_exited_code <name> -> prints the container's exit code
-    $RUNTIME inspect -f '{{.State.ExitCode}}' "$1"
+    local result state code extra
+    result=$($RUNTIME inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$1") || return 2
+    read -r state code extra <<< "$result"
+    [ -z "${extra:-}" ] || return 2
+    case $state in exited|stopped) ;; running|paused|created|stopping) return 1 ;; *) return 2 ;; esac
+    case $code in ''|*[!0-9]*) return 2 ;; esac
+    printf '%s\n' "$code"
+}
+
+v_wait_exit() { # v_wait_exit <name> <seconds> [poll seconds]
+    local name=$1 limit=$2 interval=${3:-1} start=$SECONDS state
+    while :; do
+        if ! state=$($RUNTIME inspect -f '{{.State.Status}}' "$name"); then
+            echo "v_wait_exit: inspection failed for $name" >&2
+            return 2
+        fi
+        case $state in
+            exited|stopped) return 0 ;;
+            running|paused|created|stopping) ;;
+            *) echo "v_wait_exit: unexpected state '$state' for $name" >&2; return 2 ;;
+        esac
+        if (( SECONDS - start >= limit )); then
+            echo "v_wait_exit: $name still running after ${limit}s" >&2
+            $RUNTIME inspect "$name" >&2 || true
+            $RUNTIME logs --tail 100 "$name" >&2 || true
+            $RUNTIME exec "$name" systemctl list-jobs --no-pager >&2 || true
+            $RUNTIME exec "$name" systemctl --failed --no-pager >&2 || true
+            return 1
+        fi
+        sleep "$interval"
+    done
 }
 
 v_running() { # v_running <name> -> 0 iff running
@@ -352,13 +378,28 @@ v_vol_no_locks() { # v_vol_no_locks <host> <rel>
 }
 
 # ---- bounded readiness poller (360 s - the COMPLETE bound, not 120 s) ---------
-# v_wait_ready <name> <port> [path]
-# success (rc 0) only when: container still running AND
-#   `systemctl is-active omd-ready` = active AND
-#   https://127.0.0.1:<port><path> answers. HTTP semantics per path:
+# v_wait_gate <name> checks only the product readiness signal.
+v_wait_gate() {
+    local name=$1 deadline=${READY_DEADLINE:-360} t0=$SECONDS st
+    while (( SECONDS - t0 < deadline )); do
+        if ! v_running "$name"; then
+            echo "READY-FATAL: container is not running (exit code $(v_exited_code "$name" 2>/dev/null || echo unavailable))" >&2
+            return 1
+        fi
+        st=$($RUNTIME exec "$name" systemctl is-active omd-ready 2>/dev/null || echo unknown)
+        if [ "$st" = active ]; then echo $((SECONDS - t0)); return 0; fi
+        sleep 1
+    done
+    echo "READY-DEADLINE: not ready within ${deadline}s" >&2
+    return 2
+}
+
+# v_wait_ready <name> <port> [path] is a combined functional test helper:
+# it waits for the readiness signal AND for an HTTPS response. HTTPS is not
+# a condition of product readiness. HTTP semantics per path:
 #   - base path "/": ANY non-000 code (the no-site edge answers 403 - the
 #     Apache base response without site vhosts; any answer proves the edge
-#     is listening and reachable; the gate already asserted the listeners);
+#     is listening and reachable);
 #   - site path "/<site>": 2xx/3xx only (the site UI / its login redirect).
 # rc 1: the container exited (print its code); rc 2: deadline exceeded.
 # prints the ready-time in seconds on success.

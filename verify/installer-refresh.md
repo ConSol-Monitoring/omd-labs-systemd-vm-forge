@@ -39,6 +39,11 @@ not replace full package installation tests recorded elsewhere.
 
 ## Post-install unit normalization
 
+The observations in this section and the following packaging and README
+sections describe the historical single-site baseline, not the current
+vendor-service contract. Current service requirements are documented in
+[units/README-units.md](../units/README-units.md).
+
 The installer now removes the package-created all-sites enablement, enables
 the `omd-site`/ready and distro base units, and verifies that the active
 `/etc/systemd/system/omd.service` alias resolves to

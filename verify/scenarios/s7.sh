@@ -7,6 +7,7 @@ set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"
 
 . "$VER_DIR/fixtures.sh"
+S7_IMAGE_PREFIX=${S7_IMAGE_PREFIX:-local/omd-s7}
 P=$(v_port s7)          # 18461 shared across sub-items (sequential)
 
 v_begin "S7-$SCEN-$DISTRO"
@@ -17,13 +18,8 @@ d=$(fx_not_writable_dir rwfail)
 # semantics every other timed check in the suite uses)
 astart=$(date +%s)
 v_run omd-s7a "$IMAGE" "$P" "" -e SITENAME=rwfail -v "$d:/omd/sites/rwfail:ro,z"
-t=0
-while (( t < 45 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s7a 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 1; t=$((t + 1))
-done
+if v_wait_exit omd-s7a 45; then acode=$(v_exited_code omd-s7a || echo unknown); else acode=unknown; fi
 aelapsed=$(( $(date +%s) - astart ))
-acode=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s7a 2>/dev/null || echo unknown)
 v_check "(a) not-writable mount ? exit 1 <=30 s (elapsed=${aelapsed}s code=$acode)" \
     'set +e; [ '"$aelapsed"' -le 30 ] && [ '"$acode"' = 1 ]'
     # the entry persists the FATAL reason to /var/log/omd-labs/entry-fatal
@@ -38,6 +34,10 @@ v_teardown omd-s7a
 v_run omd-s7b "$IMAGE" "$P" ""
 v_check "(b) readiness (gate + 443)" \
     'set +e; rt=$(v_wait_ready omd-s7b '"$P"' /); rc=$?; echo "ready-time=${rt}s"; exit $rc'
+v_check "(b) live container cannot satisfy an exit-code assertion" \
+    'v_running omd-s7b && ! v_exited_code omd-s7b'
+v_check "(b) inspection error cannot satisfy an exit-code assertion" \
+    '! v_exited_code omd-s7-does-not-exist 2>/dev/null'
 $RUNTIME exec omd-s7b systemctl stop $EDGE_UNIT
 sleep 2
 v_check "(b) after systemctl stop $EDGE_UNIT: container still running (never exits)" \
@@ -59,7 +59,7 @@ injection_build() ( # injection_build <tag> <dockerfile-body-append>
     trap 'rm -rf -- "$ctx"' EXIT
     {
         echo "FROM $IMAGE"
-        echo 'RUN test -x /usr/local/bin/omd-labs-entry && test -x /usr/local/bin/omd-site-start && test -x /usr/local/bin/omd-ready-check && test -x /usr/local/bin/omd-labs-forwarder && test ! -e /usr/local/bin/omd-ready-check.real'
+        echo 'RUN test -x /usr/local/bin/omd-labs-entry && test -x /usr/local/bin/omd-ready-check && test -x /usr/local/bin/omd-labs-forwarder && test ! -e /usr/local/bin/omd-ready-check.real'
         echo "$body"
     } >"$ctx/Dockerfile"
     # Root .dockerignore does not apply to this separate context. Copy only
@@ -76,44 +76,13 @@ injection_build() ( # injection_build <tag> <dockerfile-body-append>
         exit 1
     }
 
-    $RUNTIME build -f "$ctx/Dockerfile" -t "local/omd-s7-$tag" "$ctx" >/dev/null
+    $RUNTIME build -f "$ctx/Dockerfile" -t "${S7_IMAGE_PREFIX}-$tag" "$ctx" >/dev/null
 )
 
-# (c) pre-ready site-start failure (injected): omd-site forced to fail
-# codex 85 MAJOR-c: the old wrapper was `echo "exit 1"` - NO SHEBANG, so it
-# could fail with an EXEC error instead of the intended script exit, and
-# started NO daemons (so the cleanup check had nothing to clean). The old
-# "no daemons left" check also passed VACUOUSLY: `exec ps` on a STOPPED
-# container always errors (rc!=0 mapped to pass). Rework: the wrapper is a
-# REAL script that runs the site's REAL startup, verifies the daemon is
-# actually running, then exit 1. The cleanup is proven DURABLY (root
-# volume probes after the container stopped): the probe's bounded
-# `omd stop` leaves the "80-naemon stop" lines in the site's omd.log and
-# leaves NO naemon pid file. (Ground truth, probe C: both artifacts
-# present.)
-# The wrapper is a PLAIN HEREDOC fixture written to $FIXDIR and ADDed into
-# the image: zero escape layering (the RUN printf approach was proven
-# dash-broken - EMPIRICAL: `printf: %?: invalid directive` on ${SITE#?}
-# in the debian build). The build itself verifies the baked file (bash -n).
-# The SITE extraction is quote-free parameter expansion: the env line is
-# SITE_NAME="name" (write_env format), cut -c11- returns "name", the
-# ${SITE#?}/${SITE%?} strip the surrounding quotes.
-# codex 87 MAJOR (validated EMPIRICALLY): a marker written BEFORE the
-# launch proves nothing about the daemon - on a FRESH site the direct
-# `naemon -ud` launch aborts instantly (no naemon.cfg yet: "Cannot open
-# main configuration file"), and the omd.log stop lines + missing pid file
-# were produced by the cleanup REGARDLESS of whether a daemon ever ran
-# (empirical t028c-dx probe: naemon aborted, no pid file ever appeared,
-# yet the stop lines were present). Rework: the wrapper runs the REAL
-# production start path (`omd start <site>` - what the real
-# omd-site-start does: creates the site config and starts the daemons),
-# then BOUNDARILY verifies the daemon ACTUALLY RAN - the site's OWN pid
-# file (EMPIRICAL path: tmp/run/naemon.pid) must name a LIVE process
-# (kill -0) whose executable is the naemon binary and whose user is the
-# site - and only then writes a durable SUCCESS marker carrying that
-# evidence (probe-naemon-evidence). If the daemon never comes up, the
-# marker is ABSENT and the harness precondition (the marker assertion)
-# FAILS - an absent daemon cannot pass (c).
+# (c) Required omd.service enters failed state via a test-only start override.
+# A test-only start override launches the real site, proves naemon ran,
+# and then fails the required unit. Vendor ExecStopPost and shutdown perform
+# cleanup; durable site logs and pid-file checks verify the outcome.
 cat >"$FIXDIR/site-start-partial.sh" <<'WEOF'
 #!/usr/bin/env bash
 # TEST-ONLY s7(c) partial start: the site's REAL startup path (omd start -
@@ -127,7 +96,7 @@ SITE=${SITE%?}
 [ -n "$SITE" ] || exit 0
 mkdir -p /omd/sites/$SITE/tmp
 echo probe-partial-start > /omd/sites/$SITE/tmp/probe-partial-start
-# the REAL site start (the production omd-site-start execs exactly this):
+# the REAL site start (the vendor service invokes OMD for site startup):
 /usr/bin/omd start "$SITE" >/dev/null 2>&1
 # BOUNDED proof that a daemon ACTUALLY STARTED (codex 87): the site's OWN
 # naemon pid file must appear and name a LIVE process whose executable is
@@ -154,16 +123,11 @@ echo "probe: naemon FAILED to start (pid file / live process never verified)" >&
 exit 1
 WEOF
 d7c=$(mktemp -d "$FIXDIR/s7c.XXXXXX")
-injection_build sitefail 'ADD site-start-partial.sh /usr/local/bin/omd-site-start
-RUN chmod 755 /usr/local/bin/omd-site-start && bash -n /usr/local/bin/omd-site-start'
+injection_build sitefail 'ADD site-start-partial.sh /usr/local/bin/test-s7-site-start
+RUN chmod 755 /usr/local/bin/test-s7-site-start && bash -n /usr/local/bin/test-s7-site-start && mkdir -p /etc/systemd/system/omd.service.d && printf "[Service]\nExecStart=\nExecStart=/usr/local/bin/test-s7-site-start\n" > /etc/systemd/system/omd.service.d/s7-fault.conf'
 cstart=$(date +%s)
-v_run omd-s7c local/omd-s7-sitefail "$P" "" -e SITENAME=sitefail -v "$d7c:/omd/sites/sitefail:z"
-t=0
-while (( t < 240 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s7c 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 2; t=$((t + 2))
-done
-ccode=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s7c 2>/dev/null || echo unknown)
+v_run omd-s7c "${S7_IMAGE_PREFIX}-sitefail" "$P" "" -e SITENAME=sitefail -v "$d7c:/omd/sites/sitefail:z"
+if v_wait_exit omd-s7c 240 2; then ccode=$(v_exited_code omd-s7c || echo unknown); else ccode=unknown; fi
 celapsed=$(( $(date +%s) - cstart ))
 v_check "(c) pre-ready site-start failure ? container exit 1 (code=$ccode, elapsed=${celapsed}s)" \
     'set +e; [ '"$ccode"' = 1 ]'
@@ -195,54 +159,16 @@ $RUNTIME run --rm -v "$d7c:/w:z" "$IMAGE" \
   sh -c "find /w -mindepth 1 -maxdepth 1 -exec rm -rf {} +" >/dev/null 2>&1 || true
 v_teardown omd-s7c
 
-# (d) ready-gate deadline (injected never-active dependency)
-# codex 85 MAJOR-d: the old injection REPLACED the whole probe with
-# `sleep 130; exit 2` - it tested exit-code propagation ONLY (it would pass
-# if the real probe never checked its deadline). Rework: the REAL probe
-# runs; the never-ready condition is a MASKED distro edge unit (the probe
-# sees it as permanently transient/inactive, 443 never comes up, and no
-# unit is `failed` - so only the deadline path can fire). Assert the
-# probe's OWN deadline reason (the exact fatal condition string), not a
-# synthetic exit. (T028 latent note: the old body's `echo -e` was also
-# dash-broken on debian - see (c)/(g) for the printf convention; the (d)
-# injection needs no script at all - a mask symlink is build-time text.)
-injection_build deadlined 'RUN case $(grep -m1 "^ID=" /etc/os-release | cut -d= -f2) in debian) ln -sf /dev/null /etc/systemd/system/apache2.service;; *) ln -sf /dev/null /etc/systemd/system/httpd.service;; esac'
+# (d) A hung vendor start must not block the independent watchdog.
+injection_build deadlined 'RUN mkdir -p /etc/systemd/system/omd.service.d && printf "[Service]\nExecStart=\nExecStart=/bin/sleep 9999\n" > /etc/systemd/system/omd.service.d/s7-hang.conf'
 dstart=$(date +%s)
-v_run omd-s7d local/omd-s7-deadlined "$P" ""
-t=0
-while (( t < 240 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s7d 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 3; t=$((t + 3))
-done
-dcode=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s7d 2>/dev/null || echo unknown)
+v_run omd-s7d "${S7_IMAGE_PREFIX}-deadlined" "$P" "" -e OMD_READY_TIMEOUT=30
+if v_wait_exit omd-s7d 210 2; then dcode=$(v_exited_code omd-s7d || echo unknown); else dcode=unknown; fi
 delapsed=$(( $(date +%s) - dstart ))
-# code=2 is the probe's deadline code (the real probe reached it). Measure
-# the gate window from journal timestamps rather than assuming boot overhead.
-# The <=145 proves the probe's OWN deadline fired
-# BEFORE the unit's 150 s backstop. If the mask had NOT taken effect the
-# probe would succeed (no site - base services) and the container would
-# keep running, failing the code/timing asserts.
-v_check "(d) ready-gate deadline (REAL probe, masked edge) ? exit 2 within the 150 s backstop (code=$dcode, elapsed=${delapsed}s)" \
-    'set +e; [ '"$dcode"' = 2 ] && [ '"$delapsed"' -le 145 ]'
-# the probe's OWN deadline reason (its exact fatal condition string -
-# proof the real probe ran its deadline path)
-v_check "(d) the real probe's deadline reason (log: readiness deadline exceeded)" \
-    'v_wait_log omd-s7d "readiness deadline exceeded"'
-# Fatal output can replay journal lines with an outer log timestamp. Select
-# the last timestamp on each matching line to measure the original events.
-dlog=$(mktemp)
-dlog_rc=0
-$RUNTIME logs omd-s7d >"$dlog" 2>&1 || dlog_rc=$?
-dgate_start=$(awk '/systemd\[1\]: Starting omd-ready\.service/ { for (i=1;i<=NF;i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-.*T/) stamp=$i; print stamp; exit }' "$dlog")
-dgate_fatal=$(awk '/omd-ready-check\[[0-9]+\]: READY-FATAL: readiness deadline exceeded \(120s gate window\)/ { for (i=1;i<=NF;i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-.*T/) stamp=$i; print stamp; exit }' "$dlog")
-dgate_elapsed=unavailable
-if [ "$dlog_rc" = 0 ] && [ -n "$dgate_start" ] && [ -n "$dgate_fatal" ] \
-    && dgate_t0=$(date -d "$dgate_start" +%s) && dgate_t1=$(date -d "$dgate_fatal" +%s); then
-    dgate_elapsed=$(( dgate_t1 - dgate_t0 ))
-fi
-v_check "(d) actual gate window >=120 s (start=$dgate_start, fatal=$dgate_fatal, elapsed=${dgate_elapsed}s)" \
-    'case "$dgate_elapsed" in ""|*[!0-9]*) echo "missing or invalid gate timestamps (logs rc=$dlog_rc)"; exit 1;; esac; [ "$dgate_elapsed" -ge 120 ]'
-rm -f "$dlog"
+v_check "(d) hung vendor start reaches watchdog deadline and exits 2 (code=$dcode, elapsed=${delapsed}s)" \
+    'set +e; [ '"$dcode"' = 2 ] && [ '"$delapsed"' -ge 30 ] && [ '"$delapsed"' -le 200 ]'
+v_check "(d) durable fatal reason identifies activating OMD" \
+    'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7d:/var/log/omd-labs/fatal-reason "$tmp/r" && grep -q "omd.service=activating" "$tmp/r"; rc=$?; rm -rf "$tmp"; exit $rc'
 v_teardown omd-s7d
 
 # (e) forwarder dead at fatal time
@@ -260,7 +186,7 @@ v_teardown omd-s7d
 # journal, the tap is only the observation channel after the volatile
 # journal is gone). Precondition sync (codex: "best-effort production
 # diagnostics do not excuse failing to arrange the test precondition"):
-# the fatal is DELAYED (wrapper sleep 45; omd-site stays activating so
+# the fatal is DELAYED (wrapper sleep 45; omd.service stays activating so
 # the probe polls), the forwarder is killed at t=8, and its death is
 # PROVEN (bounded kill -0 poll) at t=10-30 - well BEFORE the fatal at
 # t=45+. The degraded line for a dead forwarder is the probe's own
@@ -272,7 +198,7 @@ v_teardown omd-s7d
 # was proven dash-broken; the ADD bodies are context-independent text).
 cat >"$FIXDIR/site-start-delayed-fatal.sh" <<'WEOF'
 #!/usr/bin/env bash
-# TEST-ONLY s7(e): delayed fatal - keep omd-site ACTIVATING (the probe
+# TEST-ONLY s7(e): delayed fatal - keep omd.service ACTIVATING (the probe
 # polls) so the test can prove the forwarder's death BEFORE the fatal.
 sleep 45
 exit 1
@@ -297,10 +223,10 @@ echo "PROBE-RC=$rc" >> /var/log/omd-labs/probe-out.tap
 exit "$rc"
 WEOF
 injection_build fwddead 'RUN mv /usr/local/bin/omd-ready-check /usr/local/bin/omd-ready-check.real
-ADD site-start-delayed-fatal.sh /usr/local/bin/omd-site-start
+ADD site-start-delayed-fatal.sh /usr/local/bin/test-s7-site-start
 ADD probe-tee-shim.sh /usr/local/bin/omd-ready-check
-RUN chmod 755 /usr/local/bin/omd-site-start /usr/local/bin/omd-ready-check && bash -n /usr/local/bin/omd-ready-check && bash -n /usr/local/bin/omd-site-start'
-v_run omd-s7e local/omd-s7-fwddead "$P" "" -e SITENAME=fwddead
+RUN chmod 755 /usr/local/bin/test-s7-site-start /usr/local/bin/omd-ready-check && bash -n /usr/local/bin/omd-ready-check && bash -n /usr/local/bin/test-s7-site-start && mkdir -p /etc/systemd/system/omd.service.d && printf "[Service]\nExecStart=\nExecStart=/usr/local/bin/test-s7-site-start\n" > /etc/systemd/system/omd.service.d/s7-fault.conf'
+v_run omd-s7e "${S7_IMAGE_PREFIX}-fwddead" "$P" "" -e SITENAME=fwddead
 # kill the forwarder at t=8 (long before the delayed fatal at t=45+)
 ( sleep 8; $RUNTIME exec omd-s7e sh -c 'kill $(cat /run/fwd.pid) 2>/dev/null' || true ) &
 FWDPID=$!
@@ -308,12 +234,7 @@ wait "$FWDPID" 2>/dev/null || true
 # PROVE the forwarder is dead BEFORE the fatal fires (bounded kill -0 poll)
 v_check "(e) precondition: the forwarder IS dead (kill -0 fails, proved before the fatal)" \
     'set +e; fwd=$($RUNTIME exec omd-s7e cat /run/fwd.pid 2>/dev/null); [ -n "$fwd" ] || { echo NO-FWD-PID; exit 1; }; i=0; while (( i < 30 )); do $RUNTIME exec omd-s7e sh -c "kill -0 $fwd" 2>/dev/null && { sleep 1; i=$((i+1)); continue; }; exit 0; done; echo "forwarder still alive after 30s"; exit 1'
-t=0
-while (( t < 120 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s7e 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 3; t=$((t + 3))
-done
-ecode=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s7e 2>/dev/null || echo unknown)
+if v_wait_exit omd-s7e 120 3; then ecode=$(v_exited_code omd-s7e || echo unknown); else ecode=unknown; fi
 v_check "(e) forwarder dead at fatal time ? exit still 1 (code=$ecode)" \
     'set +e; [ '"$ecode"' = 1 ]'
 # the documented degradation line, observed through the durable tap of the
@@ -343,13 +264,8 @@ v_teardown omd-s7e
 # entry-fatal "FATAL: step failed (rc=124)".
 injection_build hangpreinit 'RUN test "$(grep -Fxc "exec /sbin/init" /usr/local/bin/omd-labs-entry)" -eq 1 && sed -i "/^exec \/sbin\/init$/i mkdir -p /var/log/omd-labs; touch /var/log/omd-labs/.s7-f1-reached; run_bounded 9999 \"TEST-ONLY injected hang (s7 f1)\" sleep 9999" /usr/local/bin/omd-labs-entry'
 f1start=$(date +%s)
-v_run omd-s7f1 local/omd-s7-hangpreinit "$P" "" -e SITENAME=hangpre
-t=0
-while (( t < 200 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s7f1 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 2; t=$((t + 2))
-done
-f1code=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s7f1 2>/dev/null || echo unknown)
+v_run omd-s7f1 "${S7_IMAGE_PREFIX}-hangpreinit" "$P" "" -e SITENAME=hangpre
+if v_wait_exit omd-s7f1 200 2; then f1code=$(v_exited_code omd-s7f1 || echo unknown); else f1code=unknown; fi
 f1elapsed=$(( $(date +%s) - f1start ))
 # wall from before v_run: the entry's 120 s budget runs from its T0 epoch
 # (a few seconds after container start) - 130 is the honest wall bound
@@ -392,13 +308,8 @@ v_teardown omd-s7f1
 # the t~190 s a per-child-only cap would allow).
 injection_build hanglate 'RUN test "$(grep -Fxc "exec /sbin/init" /usr/local/bin/omd-labs-entry)" -eq 1 && sed -i "/^exec \/sbin\/init$/i run_bounded 9999 \"TEST-ONLY s7 f1b budget consumer\" sleep \$(( \$(rem_budget) - 12 ))" /usr/local/bin/omd-labs-entry && sed -i "/^exec \/sbin\/init$/i mkdir -p /var/log/omd-labs; touch /var/log/omd-labs/.s7-f1b-reached; run_bounded 9999 \"TEST-ONLY injected hang (s7 f1b)\" sleep 9999" /usr/local/bin/omd-labs-entry'
 f1bstart=$(date +%s)
-v_run omd-s7f1b local/omd-s7-hanglate "$P" "" -e SITENAME=hanglate
-t=0
-while (( t < 240 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s7f1b 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 2; t=$((t + 2))
-done
-f1bcode=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s7f1b 2>/dev/null || echo unknown)
+v_run omd-s7f1b "${S7_IMAGE_PREFIX}-hanglate" "$P" "" -e SITENAME=hanglate
+if v_wait_exit omd-s7f1b 240 2; then f1bcode=$(v_exited_code omd-s7f1b || echo unknown); else f1bcode=unknown; fi
 f1belapsed=$(( $(date +%s) - f1bstart ))
 # wall from before v_run: the >=100 proves the 100 s budget-consumer step
 # actually ran (an early EXEC failure ~3 s would fail it); <=135 proves the
@@ -421,78 +332,41 @@ v_check "(f1b) the late child was reached after the budget consumer (durable sen
     'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7f1b:/var/log/omd-labs/.s7-f1b-reached "$tmp/mark" && test -f "$tmp/mark"; rc=$?; rm -rf "$tmp"; exit $rc'
 v_teardown omd-s7f1b
 
-# f2: stuck dependency job - omd-site forced 'activating' (hangs past its
-# TimeoutStartSec=90s). (T028 latent: the old `echo -e` body was dash-broken
-# on debian - see (d) above; printf fix.)
-injection_build depstuck 'RUN printf "#!/bin/bash\nmkdir -p /var/log/omd-labs\ntouch /var/log/omd-labs/.s7-f2-reached\nsleep 9999\n" > /usr/local/bin/omd-site-start && chmod 755 /usr/local/bin/omd-site-start'
+# f2: the watchdog deadline remains independent of a stuck vendor start.
+injection_build depstuck 'RUN printf "#!/bin/bash\nmkdir -p /var/log/omd-labs\ntouch /var/log/omd-labs/.s7-f2-reached\nsleep 9999\n" > /usr/local/bin/test-s7-site-start && chmod 755 /usr/local/bin/test-s7-site-start && mkdir -p /etc/systemd/system/omd.service.d && printf "[Service]\nExecStart=\nExecStart=/usr/local/bin/test-s7-site-start\nTimeoutStopSec=5s\n" > /etc/systemd/system/omd.service.d/s7-hang.conf'
 f2start=$(date +%s)
-v_run omd-s7f2 local/omd-s7-depstuck "$P" "" -e SITENAME=depstuck
-t=0
-while (( t < 300 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s7f2 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 3; t=$((t + 3))
-done
-f2code=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s7f2 2>/dev/null || echo unknown)
+v_run omd-s7f2 "${S7_IMAGE_PREFIX}-depstuck" "$P" "" -e SITENAME=depstuck -e OMD_READY_TIMEOUT=30
+if v_wait_exit omd-s7f2 180 2; then f2code=$(v_exited_code omd-s7f2 || echo unknown); else f2code=unknown; fi
 f2elapsed=$(( $(date +%s) - f2start ))
-# the job must fail AT its TimeoutStartSec (90s) - the >=90 wall bound
-# proves the real timeout path (not an early EXEC failure: the dash-broken
-# 203 death was ~3 s); EMPIRICAL rocky wall death on the real path is
-# 91-94 s (the 90 s job timeout runs from job start, slightly after
-# container start). The After=-only gate then still runs and exits 1 (no
-# indefinite wait) - the <=135 proves the whole container exited after
-# the timeout (90 s job + gate run + stop sequence).
-v_check "(f2) stuck dependency job ? fails at TimeoutStartSec, After=-only gate still runs ? exit 1 (code=$f2code, elapsed=${f2elapsed}s)" \
-    'set +e; [ '"$f2code"' = 1 ] && [ '"$f2elapsed"' -ge 90 ] && [ '"$f2elapsed"' -le 135 ]'
-v_check "(f2) the stuck dependency body was reached (durable sentinel)" \
+v_check "(f2) hung vendor start reaches independent deadline (code=$f2code, elapsed=${f2elapsed}s)" \
+    'set +e; [ '"$f2code"' = 2 ] && [ '"$f2elapsed"' -ge 30 ] && [ '"$f2elapsed"' -le 150 ]'
+v_check "(f2) injected vendor start was reached" \
     'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7f2:/var/log/omd-labs/.s7-f2-reached "$tmp/mark" && test -f "$tmp/mark"; rc=$?; rm -rf "$tmp"; exit $rc'
-# the gate's FATAL names the failed dependency unit (the probe inspects the
-# per-unit states - the After=-only path: a failed omd-site unblocks the
-# gate, which then reports it) - from the stopped container's log (bounded
-# wait, same evidence channel as (c)).
-v_check "(f2) the After=-only gate ran and failed on the stuck unit (log: omd-site.service failed)" \
-    'v_wait_log omd-s7f2 "omd-site.service failed"'
-# codex 85 NOTE: the DETERMINISTIC evidence that the failure was the
-# TimeoutStartSec path (not an early death) - systemd's own line
-# "omd-site.service: start operation timed out. Terminating." (EMPIRICAL
-# one-shot: job-start + exactly 90 s; appears in podman logs via the
-# forwarder's journal replay - /tmp/t28-f2-oneshot.log).
-v_check "(f2) systemd evidence: omd-site timed out (start operation timed out)" \
-    'v_wait_log omd-s7f2 "omd-site.service: start operation timed out" 60'
+v_check "(f2) fatal reason identifies the pending OMD unit" \
+    'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7f2:/var/log/omd-labs/fatal-reason "$tmp/r" && grep -q "omd.service=activating" "$tmp/r"; rc=$?; rm -rf "$tmp"; exit $rc'
 v_teardown omd-s7f2
 
-# f3: hung probe - the probe's OWN 120 s window never fires (the probe IS
-# the hang), so the unit's TimeoutStartSec=150s backstop kills it (unit
-# failed) and FailureAction=exit fires (B2). (T028 latent: the old
-# `echo -e` body was dash-broken on debian - the unit died EXEC (203) in
-# 3 s and the old loose assertion [ != 0 ] && [ t<=260 ] PASSED it
-# vacuously; the >=150 lower bound now makes the real backstop path
-# mandatory. printf fix, see (d).)
-injection_build probehang 'RUN printf "#!/bin/bash\nmkdir -p /var/log/omd-labs\ntouch /var/log/omd-labs/.s7-f3-reached\nsleep 9999\n" > /usr/local/bin/omd-ready-check && chmod 755 /usr/local/bin/omd-ready-check'
+# f3: a hung watchdog is killed by its 90-second systemd backstop for
+# the configured 30-second deadline. The test hook records SERVICE_RESULT
+# durably before FailureAction exits the container.
+cat >"$FIXDIR/s7-f3-result.sh" <<'WEOF'
+#!/bin/sh
+printf '%s\n' "${SERVICE_RESULT:-missing}" > /var/log/omd-labs/.s7-f3-result
+sync /var/log/omd-labs/.s7-f3-result
+WEOF
+injection_build probehang 'ADD s7-f3-result.sh /usr/local/bin/s7-f3-result
+RUN printf "#!/bin/bash\nmkdir -p /var/log/omd-labs\ntouch /var/log/omd-labs/.s7-f3-reached\nsleep 9999\n" > /usr/local/bin/omd-ready-check && chmod 755 /usr/local/bin/omd-ready-check /usr/local/bin/s7-f3-result && mkdir -p /etc/systemd/system/omd-ready.service.d && printf "[Service]\nExecStopPost=/usr/local/bin/s7-f3-result\n" > /etc/systemd/system/omd-ready.service.d/s7-evidence.conf'
 f3start=$(date +%s)
-v_run omd-s7f3 local/omd-s7-probehang "$P" ""
-t=0
-while (( t < 300 )); do
-    running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s7f3 2>/dev/null || echo false)
-    [ "$running" = "false" ] && break; sleep 3; t=$((t + 3))
-done
-f3code=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s7f3 2>/dev/null || echo unknown)
+v_run omd-s7f3 "${S7_IMAGE_PREFIX}-probehang" "$P" "" -e OMD_READY_TIMEOUT=30
+if v_wait_exit omd-s7f3 300 3; then f3code=$(v_exited_code omd-s7f3 || echo unknown); else f3code=unknown; fi
 f3elapsed=$(( $(date +%s) - f3start ))
-# the >=140 proves the kill happened AT the unit backstop (not earlier -
-# the dash-broken 203 EXEC death was ~3 s); EMPIRICAL rocky wall death on
-# the real path is 144-147 s (the 150 s job timeout runs from job start,
-# so the wall-from-container-start can be slightly below 150 s); the
-# <=210 proves it fired without a second backstop. code=255 is the
-# EMPIRICAL systemd exit for a killed oneshot with FailureAction=exit
-# (rocky ground truth; a distro divergence is a parity defect - T032).
-v_check "(f3) hung probe ? killed at the 150 s backstop, FailureAction=exit ? exit 255 (code=$f3code, elapsed=${f3elapsed}s)" \
-    'set +e; [ '"$f3code"' = 255 ] && [ '"$f3elapsed"' -ge 140 ] && [ '"$f3elapsed"' -le 210 ]'
+# A lower bound prevents an early executable error from passing as a timeout.
+v_check "(f3) hung probe ? killed at the 90 s backstop, FailureAction=exit ? exit 255 (code=$f3code, elapsed=${f3elapsed}s)" \
+    'set +e; [ '"$f3code"' = 255 ] && [ '"$f3elapsed"' -ge 85 ] && [ '"$f3elapsed"' -le 150 ]'
 v_check "(f3) the hung probe body was reached (durable sentinel)" \
     'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7f3:/var/log/omd-labs/.s7-f3-reached "$tmp/mark" && test -f "$tmp/mark"; rc=$?; rm -rf "$tmp"; exit $rc'
-# codex 85 NOTE: the systemd timeout line is delivered through podman logs
-# via the journal forwarder. PID 1 exits immediately after FailureAction=exit,
-# so this final burst can race the log driver; keep the bounded polling check.
-v_check "(f3) systemd evidence: omd-ready killed at the 150 s backstop (start operation timed out)" \
-    'v_wait_log omd-s7f3 "omd-ready.service: start operation timed out" 90'
+v_check "(f3) systemd recorded the watchdog timeout before exit" \
+    'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7f3:/var/log/omd-labs/.s7-f3-result "$tmp/result" && grep -qx timeout "$tmp/result"; rc=$?; rm -rf "$tmp"; exit $rc'
 v_teardown omd-s7f3
 
 # (g) FULL-PIPE + baseline (B4) - the direct_copy write path, REAL probe
@@ -566,25 +440,20 @@ WEOF
 # g0: baseline (real forwarder, status=0) - no forwarder shim; g1: fullpipe
 # (the shim replaces omd-labs-forwarder, so the entry's spawn runs the shim).
 injection_build baseline 'RUN mv /usr/local/bin/omd-ready-check /usr/local/bin/omd-ready-check.real
-ADD site-start-fatal-fast.sh /usr/local/bin/omd-site-start
+ADD site-start-fatal-fast.sh /usr/local/bin/test-s7-site-start
 ADD probe-tee-tap.sh /usr/local/bin/omd-ready-check
-RUN chmod 755 /usr/local/bin/omd-site-start /usr/local/bin/omd-ready-check && bash -n /usr/local/bin/omd-ready-check && bash -n /usr/local/bin/omd-site-start'
+RUN chmod 755 /usr/local/bin/test-s7-site-start /usr/local/bin/omd-ready-check && bash -n /usr/local/bin/omd-ready-check && bash -n /usr/local/bin/test-s7-site-start && mkdir -p /etc/systemd/system/omd.service.d && printf "[Service]\nExecStart=\nExecStart=/usr/local/bin/test-s7-site-start\n" > /etc/systemd/system/omd.service.d/s7-fault.conf'
 injection_build fullpipe 'RUN mv /usr/local/bin/omd-ready-check /usr/local/bin/omd-ready-check.real
-ADD site-start-fatal-fast.sh /usr/local/bin/omd-site-start
+ADD site-start-fatal-fast.sh /usr/local/bin/test-s7-site-start
 ADD probe-tee-tap.sh /usr/local/bin/omd-ready-check
 ADD fwd-shim-fullpipe.sh /usr/local/bin/omd-labs-forwarder
-RUN chmod 755 /usr/local/bin/omd-site-start /usr/local/bin/omd-ready-check /usr/local/bin/omd-labs-forwarder && bash -n /usr/local/bin/omd-ready-check && bash -n /usr/local/bin/omd-site-start && bash -n /usr/local/bin/omd-labs-forwarder'
+RUN chmod 755 /usr/local/bin/test-s7-site-start /usr/local/bin/omd-ready-check /usr/local/bin/omd-labs-forwarder && bash -n /usr/local/bin/omd-ready-check && bash -n /usr/local/bin/test-s7-site-start && bash -n /usr/local/bin/omd-labs-forwarder && mkdir -p /etc/systemd/system/omd.service.d && printf "[Service]\nExecStart=\nExecStart=/usr/local/bin/test-s7-site-start\n" > /etc/systemd/system/omd.service.d/s7-fault.conf'
 for gcase in "baseline 0 sent (the happy path - REAL forwarder, REAL probe)" \
              "fullpipe 1 partial (EAGAIN - the undrained full pipe, REAL probe)"; do
     gname=${gcase%% *}; gexpstat=$(echo "$gcase" | awk '{print $2}'); gexpwhy=$(echo "$gcase" | awk '{print $3}')
     gstart=$(date +%s)
-    v_run omd-s7"$gname" "local/omd-s7-$gname" "$P" "" -e SITENAME="$gname"
-    t=0
-    while (( t < 180 )); do
-        running=$($RUNTIME inspect -f '{{.State.Running}}' omd-s7"$gname" 2>/dev/null || echo false)
-        [ "$running" = "false" ] && break; sleep 2; t=$((t + 2))
-    done
-    gcode=$($RUNTIME inspect -f '{{.State.ExitCode}}' omd-s7"$gname" 2>/dev/null || echo unknown)
+    v_run omd-s7"$gname" "${S7_IMAGE_PREFIX}-$gname" "$P" "" -e SITENAME="$gname"
+    if v_wait_exit omd-s7"$gname" 180 2; then gcode=$(v_exited_code omd-s7"$gname" || echo unknown); else gcode=unknown; fi
     gelapsed=$(( $(date +%s) - gstart ))
     gtap=$(mktemp -d)
     $RUNTIME cp omd-s7"$gname":/var/log/omd-labs/probe-out.tap "$gtap/o" 2>/dev/null || true
@@ -601,15 +470,87 @@ for gcase in "baseline 0 sent (the happy path - REAL forwarder, REAL probe)" \
         'set +e; gbody() { [ "$1" = 1 ] || { echo "exit code $1 != 1"; return 1; }; grep -q "DIRECT-COPY: status='"$gexpstat"'" "'"$gtap"'/o" 2>/dev/null || { echo "no status='"$gexpstat"' line:"; tail -5 "'"$gtap"'/o" 2>/dev/null; return 1; }; }; gbody '"$gcode"' || exit 1; grep "DIRECT-COPY" "'"$gtap"'/o" 2>/dev/null | head -1'
     v_check "(g/$gname) non-vacuous: the same body with a DELIBERATELY wrong code FAILS (proof the exit assertion is mandatory)" \
         'set +e; gbody() { [ "$1" = 1 ] || { echo "exit code $1 != 1"; return 1; }; grep -q "DIRECT-COPY: status='"$gexpstat"'" "'"$gtap"'/o" 2>/dev/null || return 1; }; gbody '"$gcode"' || { echo "BUG: real code failed the body"; exit 1; }; gbody 999 && { echo "BUG: wrong code 999 passed - assertion vacuous"; exit 1; }; echo "proof: body(real=$'"$gcode"') accepted, body(999) rejected"'
-    # the per-operation wall (t0..t1 around the REAL probe) proves the write
-    # operation is BOUNDED: both the happy path and the EAGAIN path complete
-    # in well under the 5 s deadline (a full pipe returns EAGAIN instantly).
-    v_check "(g/$gname) the direct-copy operation is BOUNDED (per-op wall < 15 s from the tap)" \
-        'set +e; [ -s "'"$gtap"'/t0" ] && [ -s "'"$gtap"'/t1" ] || { echo "missing tap timing"; exit 1; }; op=$(( $(cat "'"$gtap"'/t1") - $(cat "'"$gtap"'/t0") )); [ "$op" -ge 0 ] && [ "$op" -lt 15 ] || { echo "per-op wall ${op}s out of bounds"; exit 1; }; echo "per-op wall=${op}s"'
+    # The tap measures the entire fatal probe, including bounded diagnostics
+    # and the non-OMD service settle wait, not the direct-copy operation alone.
+    v_check "(g/$gname) whole fatal probe is bounded (wall < 40 s from the tap)" \
+        'set +e; [ -s "'"$gtap"'/t0" ] && [ -s "'"$gtap"'/t1" ] || { echo "missing tap timing"; exit 1; }; op=$(( $(cat "'"$gtap"'/t1") - $(cat "'"$gtap"'/t0") )); [ "$op" -ge 0 ] && [ "$op" -lt 40 ] || { echo "per-op wall ${op}s out of bounds"; exit 1; }; echo "per-op wall=${op}s"'
     v_check "(g/$gname) writable-layer fatal-reason file carries the reason (guaranteed artifact, HARD)" \
         'set +e; tmp=$(mktemp -d); $RUNTIME cp omd-s7'"$gname"':/var/log/omd-labs/fatal-reason "$tmp/r" 2>/dev/null && grep -q "READY-FATAL" "$tmp/r" && head -1 "$tmp/r"; rc=$?; rm -rf "$tmp"; exit $rc'
     rm -rf "$gtap"
     v_teardown omd-s7"$gname"
+done
+
+# (h) The vendor unit ignores site start errors; strict mode detects them.
+cat >"$FIXDIR/s7-bad-conf.sh" <<'WEOF'
+#!/bin/sh
+printf 'invalid naemon configuration\n' > /omd/sites/s7bad/etc/naemon/conf.d/s7-bad.cfg
+mkdir -p /var/log/omd-labs
+touch /var/log/omd-labs/.s7-bad-conf-reached
+WEOF
+cat >"$FIXDIR/s7-status-spy.sh" <<'WEOF'
+#!/bin/sh
+mkdir -p /var/log/omd-labs
+touch /var/log/omd-labs/.s7-status-reached
+exec /usr/bin/omd "$@"
+WEOF
+injection_build badsite 'ADD s7-bad-conf.sh /usr/local/bin/test-s7-bad-conf
+ADD s7-status-spy.sh /opt/s7-spy/omd
+RUN chmod 755 /usr/local/bin/test-s7-bad-conf /opt/s7-spy/omd && test "$(grep -Fxc "exec /sbin/init" /usr/local/bin/omd-labs-entry)" -eq 1 && sed -i "/^exec \/sbin\/init$/i /usr/local/bin/test-s7-bad-conf" /usr/local/bin/omd-labs-entry && mkdir -p /etc/systemd/system/omd-ready.service.d && printf "[Service]\nEnvironment=PATH=/opt/s7-spy:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n" > /etc/systemd/system/omd-ready.service.d/s7-spy.conf'
+v_run omd-s7default "${S7_IMAGE_PREFIX}-badsite" "$P" "" -e SITENAME=s7bad
+v_check "(h/default) active vendor unit and readiness despite failed site component" \
+    'v_wait_gate omd-s7default && "$RUNTIME" exec omd-s7default systemctl is-active --quiet omd.service && { status=$("$RUNTIME" exec omd-s7default omd status --bare s7bad 2>/dev/null || true); printf "%s\n" "$status"; grep -q "^naemon 1$" <<< "$status"; }'
+v_check "(h/default) bad configuration injection was reached" \
+    '"$RUNTIME" exec omd-s7default test -f /var/log/omd-labs/.s7-bad-conf-reached'
+v_check "(h/default) readiness did not invoke the OMD status spy" \
+    '"$RUNTIME" exec omd-s7default sh -c "test ! -e /var/log/omd-labs/.s7-status-reached"'
+v_check "(h/default) status spy is executable and records a call" \
+    '"$RUNTIME" exec omd-s7default sh -c "/opt/s7-spy/omd status --bare s7bad >/dev/null 2>&1 || :; test -f /var/log/omd-labs/.s7-status-reached"'
+v_teardown omd-s7default
+v_run omd-s7strict "${S7_IMAGE_PREFIX}-badsite" "$P" "" -e SITENAME=s7bad -e OMD_HEALTH_STRICT=on -e OMD_READY_TIMEOUT=30
+if v_wait_exit omd-s7strict 180 2; then strictcode=$(v_exited_code omd-s7strict || echo unknown); else strictcode=unknown; fi
+v_check "(h/strict) persistent failed component exits 1 (code=$strictcode)" \
+    '[ '"$strictcode"' = 1 ]'
+v_check "(h/strict) durable fatal reason identifies the failed component" \
+    'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7strict:/var/log/omd-labs/fatal-reason "$tmp/r" && grep -q "s7bad:naemon=1" "$tmp/r"; rc=$?; rm -rf "$tmp"; exit $rc'
+v_check "(h/strict) bad configuration injection was reached" \
+    'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7strict:/var/log/omd-labs/.s7-bad-conf-reached "$tmp/m" && test -f "$tmp/m"; rc=$?; rm -rf "$tmp"; exit $rc'
+v_check "(h/strict) readiness invoked the status spy" \
+    'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7strict:/var/log/omd-labs/.s7-status-reached "$tmp/m" && test -f "$tmp/m"; rc=$?; rm -rf "$tmp"; exit $rc'
+v_teardown omd-s7strict
+
+# An operator-disabled OMD unit skips site checks even in strict mode.
+injection_build omd-disabled 'ADD s7-status-spy.sh /opt/s7-spy/omd
+RUN chmod 755 /opt/s7-spy/omd && systemctl disable omd.service && mkdir -p /etc/systemd/system/omd-ready.service.d && printf "[Service]\nEnvironment=PATH=/opt/s7-spy:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n" > /etc/systemd/system/omd-ready.service.d/s7-spy.conf'
+for mode in off on; do
+    cname="omd-s7omddisabled-$mode"
+    v_run "$cname" "${S7_IMAGE_PREFIX}-omd-disabled" "$P" "" -e OMD_HEALTH_STRICT="$mode"
+    v_check "(i/omd-disabled/$mode) gate active, OMD inactive, no site status check" \
+        'v_wait_gate "'"$cname"'" && "$RUNTIME" exec "'"$cname"'" sh -c "systemctl is-enabled omd.service | grep -qx disabled && systemctl is-active omd.service | grep -qx inactive && test ! -e /var/log/omd-labs/.s7-status-reached"'
+    v_check "(i/omd-disabled/$mode) log explains skipped site checks" \
+        '"$RUNTIME" exec "'"$cname"'" journalctl -u omd-ready.service --no-pager | grep -q "omd.service disabled by operator"'
+    v_teardown "$cname"
+done
+
+# (i) Masked units fail immediately; disabled required units reach deadline.
+injection_build masked 'RUN case $(. /etc/os-release; echo "$ID") in debian) systemctl mask ssh.service;; *) systemctl mask sshd.service;; esac'
+v_run omd-s7masked "${S7_IMAGE_PREFIX}-masked" "$P" "" -e OMD_READY_TIMEOUT=30
+if v_wait_exit omd-s7masked 180 2; then maskedcode=$(v_exited_code omd-s7masked || echo unknown); else maskedcode=unknown; fi
+v_check "(i/masked) required masked unit exits 1 (code=$maskedcode)" \
+    '[ '"$maskedcode"' = 1 ]'
+v_check "(i/masked) durable reason identifies masked unit" \
+    'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7masked:/var/log/omd-labs/fatal-reason "$tmp/r" && grep -q "LoadState=masked" "$tmp/r"; rc=$?; rm -rf "$tmp"; exit $rc'
+v_teardown omd-s7masked
+for unit_kind in ssh cron edge; do
+    case "$unit_kind" in ssh) unit=$SSH_UNIT;; cron) unit=$CRON_UNIT;; edge) unit=$EDGE_UNIT;; esac
+    injection_build "disabled-$unit_kind" "RUN systemctl disable $unit.service"
+    cname="omd-s7disabled-$unit_kind"
+    v_run "$cname" "${S7_IMAGE_PREFIX}-disabled-$unit_kind" "$P" "" -e OMD_READY_TIMEOUT=30
+    if v_wait_exit "$cname" 180 2; then disabledcode=$(v_exited_code "$cname" || echo unknown); else disabledcode=unknown; fi
+    v_check "(i/$unit_kind) disabled required unit reaches deadline (code=$disabledcode)" \
+        '[ '"$disabledcode"' = 2 ]'
+    v_check "(i/$unit_kind) durable reason names the inactive unit" \
+        'tmp=$(mktemp -d); "$RUNTIME" cp "'"$cname"':/var/log/omd-labs/fatal-reason" "$tmp/r" && grep -q "'"$unit"'.service=inactive" "$tmp/r"; rc=$?; rm -rf "$tmp"; exit $rc'
+    v_teardown "$cname"
 done
 
 v_note "post-ready crash never exits the container (a/b contrast); all hangs bounded (f)"
