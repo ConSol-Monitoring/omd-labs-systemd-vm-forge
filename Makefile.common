@@ -5,10 +5,9 @@
 # the build hook (hooks/build) derives the Dockerfile name from DOCKER_REPO:
 # Dockerfile.omd-labs-systemd-vm-<distro>
 #
-# FLAVOR selects the image target (Stage 2, base image):
+# FLAVOR selects the image target:
 #   omd   (default) - the OMD-preinstalled image (Dockerfile's final/`omd`
-#                     stage) - the existing behavior, no new flags for
-#                     existing users.
+#                     stage).
 #   base  - the OMD-less chassis image (Dockerfile's `base` stage):
 #           local/omd-labs-systemd-vm-base-<distro>:<TAG>, no OMD package,
 #           both labs.consol.de repos configured, no site (SITENAME must be
@@ -50,10 +49,9 @@ IMAGE=$(REPO):$(TAG)
 #   FLAVOR=base -> --target base (the chassis)
 #   FLAVOR=omd  (default) -> the `omd` stage (the base stage is built first)
 
-# v2: SITENAME is a RUNTIME variable — the container selects the site at
+# SITENAME is a RUNTIME variable — the container selects the site at
 # start (empty/absent = no site, base services only). The `?=` demo default
-# is a command-line convenience, NOT an image default (the image no longer
-# bakes a site in — the build-time site block is retired).
+# is a command-line convenience, NOT an image default.
 # The base image has NO OMD: a site request fails fast, so the base flavor
 # defaults to no site.
 ifeq ($(FLAVOR),base)
@@ -91,9 +89,7 @@ build:
 	./hooks/build
 	@echo "Successfully built" $(IMAGE)
 
-# documented invocation (contracts/invocation.md "Make targets", v2):
-# runtime SITENAME + the privileged flags; the build no longer passes
-# SITENAME as a build argument (the build-time site is removed).
+# documented invocation: runtime SITENAME + the privileged flags.
 start:
 	$(RUNTIME) run $(RTFLAGS) --privileged --name omd-labs-$(SITENAME) \
 	-d -p $(LOCAL_HTTPS_PORT):443 -e SITENAME=$(SITENAME) $(IMAGE)

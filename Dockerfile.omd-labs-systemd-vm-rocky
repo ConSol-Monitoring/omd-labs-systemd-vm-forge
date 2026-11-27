@@ -32,8 +32,6 @@ LABEL org.opencontainers.image.authors="Lassi"
 LABEL org.opencontainers.image.source="https://github.com/ConSol-Monitoring/omd-labs-systemd-vm-forge"
 EXPOSE 80 443 22 4730 5666
 
-ENV REFRESHED=20250918
-
 #### user environment ######################################
 ENV HOME=/root
 WORKDIR $HOME
@@ -99,33 +97,15 @@ RUN dnf -q repolist --enabled | grep -q labs_consol_stable \
     && dnf -q repolist --enabled | grep -q labs_consol_testing \
     && dnf -q list available 'omd-labs-edition*' | grep -q omd-labs-edition
 
-#### ansible ################################################
-# Ansible stays installed in the image (available via `exec`); the default
-# cfg is copied for its documented path. The v1 ANSIBLE_DROPIN/
-# ANSIBLE_CONFIG/ANSIBLE_VERBOSITY env vars are retired — no longer accepted
-# in the startup path (v2).
-COPY ansible_dropin/ansible.cfg /root/ansible_dropin/ansible.cfg
-
-#### Mount point space requirements (MB)
-ARG VOL_ETC_MB_MIN
-ARG VOL_LOCAL_MB_MIN
-ARG VOL_VAR_MB_MIN
-
-ENV VOL_ETC_MB_MIN=$VOL_ETC_MB_MIN
-ENV VOL_LOCAL_MB_MIN=$VOL_LOCAL_MB_MIN
-ENV VOL_VAR_MB_MIN=$VOL_VAR_MB_MIN
-
-#### systemd container boot (v2) ############################
-# The site is NO LONGER created at build time (the old DEMO-site block and
-# the NEW_SITENAME ONBUILD instructions are retired — the runtime SITENAME
-# env var selects the site; empty/absent = no site).
+#### systemd container boot ###############################
+# The runtime SITENAME env var selects the site; empty/absent = no site.
 #
-# Stop contract (research.md D2): SIGTERM to the systemd SYSTEM manager
+# Stop contract: SIGTERM to the systemd SYSTEM manager
 # re-executes it instead of stopping it [EMPIRICAL]; SIGRTMIN+3 triggers
 # halt.target — an ordered, clean stop.
 STOPSIGNAL SIGRTMIN+3
 
-# the v2 scripts (packaging contract — plan.md Project Structure)
+# the entry, readiness and forwarder scripts
 COPY scripts/omd-labs-entry /usr/local/bin/omd-labs-entry
 COPY scripts/omd-ready-check /usr/local/bin/omd-ready-check
 COPY scripts/omd-labs-forwarder /usr/local/bin/omd-labs-forwarder
@@ -144,9 +124,6 @@ CMD ["/usr/local/bin/omd-labs-entry"]
 ###############################################################################
 FROM base AS omd
 ARG OMD_VERSION
-# The OMD layer = the OMD package + post-install normalization. install_common
-# already ran (in the base stage), so this mirrors the pre-Stage-2 single-stage
-# order (install_common then install_omd) split across stages - the OMD
-# package's own `yum update` + install is the single update pass for this
-# layer (Stage 2 must not alter the OMD image's OMD-layer behavior).
+# The OMD layer: the OMD package plus post-install normalization
+# (install_common already ran in the base stage).
 RUN $HOME/install_omd.sh rocky $OMD_VERSION
