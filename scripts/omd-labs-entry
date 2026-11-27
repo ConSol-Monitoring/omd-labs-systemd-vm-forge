@@ -164,7 +164,7 @@ rollback() {
         sed -i "\#uid=${SITE_NAME},#d" /etc/fstab 2>/dev/null || true
     fi
     # remove the site registration files omd create/enable wrote
-    for f in /omd/apache/${SITE_NAME}.conf /omd/apache/${SITE_NAME}.conf.include /omd/apache/maint_${SITE_NAME}; do
+    for f in /omd/apache/${SITE_NAME}.conf /omd/apache/${SITE_NAME}.include /omd/apache/maint_${SITE_NAME}.html; do
         [ -e "$f" ] && rm -f "$f" 2>/dev/null || true
     done
     # remove the account we created - ONLY if we created it (per-artifact
