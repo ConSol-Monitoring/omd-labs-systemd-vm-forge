@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# S3b - SSH end-to-end with provisioned credentials (US4 sc6; SC-004; FR-003)
+# S3b - SSH end-to-end with provisioned credentials
 # (a) valid key :ro -> ssh e2e as root, dest 700/644 root root, source
-#     NEVER mutated (owner/mode/mtime+size + sha256, B2/NOTE3);
+#     NEVER mutated (owner/mode/mtime+size + sha256);
 # (b) malformed / empty / comment-only key -> exit 1 <=30 s each, fatal
 #     names the file (3 fail-fast variants, one container each, NO host
 #     port - a fail-fast container needs none);
 # (c) no key -> sshd active + listening on 22, login REFUSED by that sshd
-#     (documented expected state - FR-003: no baked secret).
+#     (documented expected state -: no baked secret).
 # Ports (v_port s3b; a host port may never map to 443 and 22 at once,
 # and a port may not be reused while its container still runs:
 # (a) is torn down BEFORE (c) reuses 18455):

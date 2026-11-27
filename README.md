@@ -779,8 +779,7 @@ webhooks or release tags. The OMD image inherits the base from the same
 checkout/build, rather than pulling an independently published base.
 Refreshing a base tag later does not update existing full-image layers.
 Branch and pull-request builds check that images build; they do not run
-the runtime verification suite or gate publication on it. Docker Hub
-publication is currently disabled.
+the runtime verification suite or gate publication on it.
 
 Runtime scenarios and [runner guidance](verify/README.md) live in [verify/](verify/),
 with executed results and limitations in [verify/results.md](verify/results.md). The documented

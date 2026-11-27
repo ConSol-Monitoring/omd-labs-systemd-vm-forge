@@ -15,12 +15,12 @@
 # containers of the user). All ownership changes and teardowns therefore
 # go through the root probe container (v_vol_probe, common.sh). The
 # fixture numbers are the CONTAINER-VIEW numbers - exactly what the
-# entry's D6 logic reads, because every container (probes + entry)
+# entry's logic reads, because every container (probes + entry)
 # mounts the volume into the same user-namespace mapping.
 set -euo pipefail
 FIXDIR="${FIXDIR:-/tmp/omd-verify}"
 
-# container-view numeric identity used by the fixtures (D6 row 1 uses 1000
+# container-view numeric identity used by the fixtures (row 1 uses 1000
 # in the image; fixtures use a distinct free identity 1234/1234 so the
 # registration restore path (recorded identity honored) is exercised)
 FIX_UID=${FIX_UID:-1234}
@@ -37,7 +37,7 @@ fx_omd_gid() { # fx_omd_gid -> the image's omd group gid
 }
 
 # fx_image_id [image] -> the container-image ID (default: $IMAGE).
-# N2: the golden cache key must be tied to the image, not just the .golden-ok
+# the golden cache key must be tied to the image, not just the .golden-ok
 # flag - a rebuilt tag with the same name must invalidate the cached tree.
 fx_image_id() {
     $RUNTIME image inspect -f '{{.Id}}' "${1:-$IMAGE}" 2>/dev/null | head -n1
@@ -241,7 +241,7 @@ fx_copy_tree() {
         sh -c "cp -a /g/. /w/ && rm -f /w/.golden-ok /w/.omd-labs-init-complete /w/.omd-labs-init-inprogress /w/.omd-labs-site-identity && chown -R $uid:$gid /w && chown $uid:$omdgid /w && chmod 0750 /w" >/dev/null
 }
 
-# S6d: interrupted-creation fixtures (D6 row 3a, per-state) - each dir
+# S6d: interrupted-creation fixtures (row 3a, per-state) - each dir
 # carries the in-progress marker + a specific partial state (quickstart S6d).
 # The fixture supplies the recorded identity and in-progress marker.
 # Current creation records identity before the marker and account setup.
@@ -258,7 +258,7 @@ fx_copy_tree() {
 #     => READY
 #   tree-only          MINIMAL fake tree (site.conf, NO version link) +
 #     identity + marker -> recovery `omd create --reuse` branch (the
-#     version symlink is the creation evidence - C7/user_verify only tests
+#     version symlink is the creation evidence - user_verify only tests
 #     its ABSENCE) => READY (or a documented fatal, asserted to the
 #     observed outcome with evidence)
 #   account-only       identity + marker, EMPTY tree (interrupted right

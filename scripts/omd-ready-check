@@ -4,14 +4,14 @@ set -uo pipefail
 
 T0=$SECONDS
 
-# env (D9 primary channel - written by omd-labs-entry)
+# env (primary channel - written by omd-labs-entry)
 SITE_ACTIVE=0 SITE_NAME=""
 if [ -r /run/omd-labs.env ]; then
     set -a; . /run/omd-labs.env; set +a
 fi
 GATE_WINDOW=${OMD_READY_TIMEOUT:-120}
 
-# the distro edge unit (research.md D8 - per-distro names)
+# the distro edge unit (- per-distro names)
 EDGE=httpd.service
 SSH_UNIT=sshd.service
 if [ -r /etc/os-release ]; then

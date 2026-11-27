@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S1 - No-site base boot + readiness baseline (US1, US4; SC-001/SC-003/SC-004; FR-006)
+# S1 - No-site base boot + readiness baseline
 # Bounded readiness and shutdown checks.
 #
 # NOTE on assertion style: `set -e` inside v_check's eval string is NOT
@@ -21,31 +21,31 @@ v_note "container: omd-s1 (https $P, ssh $SSH_P, edge unit $E)"
 v_check "readiness within bound (gate active)" \
     '(set +e; rt=$(v_wait_gate omd-s1); rc=$?; echo "ready-time=${rt}s rc=$rc"; exit $rc)'
 
-v_check "no OMD site exists (SC-003: /omd/sites empty)" \
+v_check "no OMD site exists (/omd/sites empty)" \
     'cnt=$('"$RUNTIME"' exec omd-s1 sh -c "ls -A /omd/sites/ 2>/dev/null | wc -l") || exit 1; [ "$cnt" = 0 ] || { echo "sites: $cnt"; exit 1; }'
 
 v_check "omd-ready + $E + sshd all active" \
     'r=$('"$RUNTIME"' exec omd-s1 systemctl is-active omd-ready) || exit 1; e=$('"$RUNTIME"' exec omd-s1 systemctl is-active '"$E"') || exit 1; s=$('"$RUNTIME"' exec omd-s1 systemctl is-active '"$SSH_UNIT"') || exit 1; echo "ready=$r edge=$e ssh=$s"; [ "$r" = active ] && [ "$e" = active ] && [ "$s" = active ]'
 
-v_check "listeners on 443 + 80 + 22 (in-container; FR-002: edge on 443 AND 80)" \
+v_check "listeners on 443 + 80 + 22 (in-container; edge on 443 AND 80)" \
     '"$RUNTIME" exec omd-s1 sh -c "ss -ltn | grep -qE \":443 \" && ss -ltn | grep -qE \":80 \" && ss -ltn | grep -qE \":22 \""'
 
 v_check "sshd reachable from host on $SSH_P" \
     'v_ssh_alive "$SSH_P"'
 
-v_check "informational banner in container log (FR-015: no site)" \
+v_check "informational banner in container log (no site)" \
     '_lg=$('"$RUNTIME"' logs omd-s1 2>/dev/null); case "$_lg" in *"no site - base services only"*) ;; *) exit 1;; esac'
 
-v_check "stop $E -> 443 down -> start -> back (SC-006)" \
+v_check "stop $E -> 443 down -> start -> back" \
     '"$RUNTIME" exec omd-s1 systemctl stop "$E" || exit 1; d=0; while [ $d -lt 15 ] && v_http_alive "$P"; do sleep 1; d=$((d+1)); done; v_http_alive "$P" && { echo "443 still open after stop (15s wait)"; exit 1; }; "$RUNTIME" exec omd-s1 systemctl start "$E" || exit 1; s=0; while [ $s -lt 30 ] && ! v_http_alive "$P"; do sleep 1; s=$((s+1)); done; v_http_alive "$P"'
 
-v_check "stop sshd -> 22 down -> start -> back (SC-006)" \
+v_check "stop sshd -> 22 down -> start -> back" \
     '"$RUNTIME" exec omd-s1 systemctl stop "$SSH_UNIT" || exit 1; d=0; while [ $d -lt 15 ] && v_ssh_alive "$SSH_P"; do sleep 1; d=$((d+1)); done; v_ssh_alive "$SSH_P" && { echo "22 still open after stop (15s wait)"; exit 1; }; "$RUNTIME" exec omd-s1 systemctl start "$SSH_UNIT" || exit 1; s=0; while [ $s -lt 30 ] && ! v_ssh_alive "$SSH_P"; do sleep 1; s=$((s+1)); done; v_ssh_alive "$SSH_P"'
 
-v_check "journalctl -u $E returns logs (FR-016)" \
+v_check "journalctl -u $E returns logs" \
     '_lg=$('"$RUNTIME"' exec omd-s1 journalctl -u '"$E"' --no-pager -o short-iso 2>&1); case "$_lg" in [0-9][0-9][0-9][0-9]-*) ;; *) exit 1;; esac'
 
-v_check "container log shows startup sequence (FR-015)" \
+v_check "container log shows startup sequence" \
     '_lg=$('"$RUNTIME"' logs omd-s1 2>/dev/null); case "$_lg" in *Started*|*started*|*omd*|*systemd*) ;; *) exit 1;; esac'
 
 v_note "ready-time recorded above"

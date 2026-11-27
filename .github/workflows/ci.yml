@@ -78,7 +78,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.debug_enabled }}
 
       # test build only: no registry login, no push.
-      # context: . pins the build to THIS checkout (A1 hardening): without it
+      # context: . pins the build to THIS checkout: without it
       # buildx defaults to the trigger event's git ref, so a pull_request would
       # build the merge ref's files instead of the PR head's (the PR's own
       # Dockerfile/scripts edits would not be the ones tested).

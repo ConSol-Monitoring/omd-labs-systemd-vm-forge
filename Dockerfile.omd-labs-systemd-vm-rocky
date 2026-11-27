@@ -1,6 +1,6 @@
 # omd-labs-systemd-vm-rocky — VM-like OMD container (systemd as PID 1).
 #
-# Two stages, ONE chassis (Stage 2, omd-labs-systemd-vm-forge):
+# Two stages, ONE chassis:
 #   base - the OMD-less chassis: systemd boot, ready gate, entry/wrappers,
 #          edge (httpd) + sshd + cron owned by the chassis, iproute (the
 #          gate's `ss` probe), and BOTH labs.consol.de repos configured.
@@ -10,7 +10,7 @@
 #          package layer. This is the default/final stage (`docker build`
 #          with no --target); `--target base` exports the chassis.
 #
-# Stage 2 rationale:
+# Rationale:
 # - decision: the base image IS the foundation — the OMD image is the base
 #   stage + the OMD layer, so the chassis can never drift between the two.
 # - EMPIRICAL (2026-11-14 no-OMD probe): without OMD the chassis needs the
@@ -38,10 +38,7 @@ WORKDIR $HOME
 
 #### common dependencies ##################################
 # The chassis's own dependency set (no OMD). install_common.sh runs ONCE here
-# (in the base stage) - mirroring the pre-Stage-2 single-stage image's order
-# (install_common then install_omd), split across stages: the OMD stage below
-# does NOT re-run it, it only runs install_omd.sh, so the OMD image's OMD-layer
-# behavior is unchanged by Stage 2.
+# (in the base stage); the OMD stage below only runs install_omd.sh.
 ARG INSTALL_COMMON_RETRIES=1
 ADD ./scripts/install_*.sh $HOME/
 RUN chmod +x $HOME/install_*.sh
@@ -62,7 +59,7 @@ RUN $HOME/install_retry.sh -r $INSTALL_COMMON_RETRIES -d 30 -- $HOME/install_com
 # openssl: the edge self-signed cert below (EL10 delta: rockylinux:10 no
 # longer carries openssl by default — it was present implicitly on EL9).
 # The assertion below fails loudly at build time if a base/dependency change
-# ever breaks systemd-as-PID1 (research.md C2).
+# ever breaks systemd-as-PID1.
 RUN dnf -y install systemd httpd mod_ssl iproute cronie openssl \
     && systemctl enable sshd httpd crond \
     && test -x /sbin/init

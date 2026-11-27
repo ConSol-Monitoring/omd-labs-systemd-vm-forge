@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S4 - Persistence: stop/start cycles + fresh replacement (US3; SC-005/SC-007; FR-009/FR-014)
+# S4 - Persistence: stop/start cycles + fresh replacement
 # Volume-content checks run through the ROOT probe helpers (v_vol_*): after
 # the first start the entry chowns the volume top dir to site:omd 0750 and
 # the host user gets EACCES - EMPIRICAL 2026-11-10.
@@ -64,7 +64,7 @@ v_check "numeric ownership unchanged (before: '$own_before', after: '$own_after'
 # fresh replacement container reusing the volume
 v_teardown omd-s4
 v_run omd-s4b "$IMAGE" "$P" "" -e SITENAME=$SITE $(v_vol "$VOLDIR" /omd/sites/$SITE z)
-v_check "fresh replacement container resumes automatically (SC-005)" \
+v_check "fresh replacement container resumes automatically" \
     'set +e; rt=$(v_wait_ready omd-s4b '"$P"' /'"$SITE"'/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 v_check "replacement: sentinel + config intact (root probe)" \
     '[ -n "'"$sent_after"'" ] && v_vol_read '"$VOLDIR"' sentinel.txt | grep -qx "'"$sent_after"'" && v_vol_read '"$VOLDIR"' etc/omd/site.conf >/dev/null'

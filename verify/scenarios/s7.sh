@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # S7 - Fatal paths, post-ready behavior, and the bounded-exit batteries
-# (injected hangs B2, full pipe B4) (FR-019; SC-006/SC-010)
+# (injected hangs, full pipe)
 # Injection variants (c-g) need test-only image builds (entry/probe variants) -
 # implemented as sub-builds here (small Dockerfiles FROM the image under test).
 set -euo pipefail
@@ -30,7 +30,7 @@ v_check "(a) data untouched (marker/creation never attempted - root probe)" \
     'v_vol_probe $d "test ! -e /w/.omd-labs-init-inprogress"'
 v_teardown omd-s7a
 
-# (b) post-ready service crash - container STAYS UP (FR-019 second half)
+# (b) post-ready service crash - container STAYS UP
 v_run omd-s7b "$IMAGE" "$P" ""
 v_check "(b) readiness (gate + 443)" \
     'set +e; rt=$(v_wait_ready omd-s7b '"$P"' /); rc=$?; echo "ready-time=${rt}s"; exit $rc'
@@ -250,7 +250,7 @@ v_check "(e) the writable-layer fatal-reason file carries the reason (guaranteed
     'set +e; tmp=$(mktemp -d); $RUNTIME cp omd-s7e:/var/log/omd-labs/fatal-reason "$tmp/r" 2>/dev/null && grep -q "READY-FATAL" "$tmp/r" && head -1 "$tmp/r"; rc=$?; rm -rf "$tmp"; exit $rc'
 v_teardown omd-s7e
 
-# (f) injected-hang battery (B2/N2)
+# (f) injected-hang battery
 # (latent - the s7 sub-item had never executed): the old f1/f1b
 # injections used `sed "1a exec sleep 9999"` - the EXEC made the sleep
 # PID 1 (replacing the entry), so the container NEVER ran the bootstrap
@@ -258,7 +258,7 @@ v_teardown omd-s7e
 # injection is a run_bounded CHILD inserted directly before the entry's
 # `exec /sbin/init` (the anchor exists exactly once): the child's cap is
 # the REMAINING bootstrap budget, so the whole bootstrap still exits 1
-# <=120 s from container start (N2) with a bounded FATAL pre-init.
+# <=120 s from container start with a bounded FATAL pre-init.
 # Verified empirically before codifying (rocky): exit 1 at wall=122 s,
 # entry-fatal "FATAL: step failed (rc=124)".
 injection_build hangpreinit 'RUN test "$(grep -Fxc "exec /sbin/init" /usr/local/bin/omd-labs-entry)" -eq 1 && sed -i "/^exec \/sbin\/init$/i mkdir -p /var/log/omd-labs; touch /var/log/omd-labs/.s7-f1-reached; run_bounded 9999 \"TEST-ONLY injected hang (s7 f1)\" sleep 9999" /usr/local/bin/omd-labs-entry'
@@ -284,7 +284,7 @@ v_check "(f1) no systemd ever ran (log carries no systemd[1] lines - died before
     'set +e; l=$($RUNTIME logs omd-s7f1 2>/dev/null | head -400); [ -n "$l" ] || { echo "no container log captured - cannot prove absence (guard: a missing log is not a pass)"; exit 1; }; n=$(echo "$l" | grep -c "systemd\[1\]"); [ "$n" -eq 0 ]'
 v_teardown omd-s7f1
 
-# f1b: LATE-INVOCATION remaining budget (N2). the old
+# f1b: LATE-INVOCATION remaining budget. the old
 # injection (one run_bounded child doing `sleep 100; exec sleep 9999`)
 # computed its cap at t~0 (remaining ~115 s) - the sleep 100 ran INSIDE
 # the cap, so it never exercised the late-invocation path. The faithful
@@ -315,7 +315,7 @@ f1belapsed=$(( $(date +%s) - f1bstart ))
 # whole bootstrap was bounded by the budget (100 s consumer + ~15-20 s
 # remaining cap + a few s bootstrap; the entry's T0 epoch is a few s after
 # container start).
-v_check "(f1b) late-invocation remaining budget ? whole bootstrap still exit 1, 100s<=wall<=135s (N2 - not t~190 s) (code=$f1bcode, elapsed=${f1belapsed}s)" \
+v_check "(f1b) late-invocation remaining budget ? whole bootstrap still exit 1, 100s<=wall<=135s (not t~190 s) (code=$f1bcode, elapsed=${f1belapsed}s)" \
     'set +e; [ '"$f1bcode"' = 1 ] && [ '"$f1belapsed"' -ge 100 ] && [ '"$f1belapsed"' -le 135 ]'
 # the PROOF that the late child's cap is the REMAINING budget: the entry
 # logs the cap it computed for each step ("step: <desc> (bounded: Ns)");
@@ -368,7 +368,7 @@ v_check "(f3) systemd recorded the watchdog timeout before exit" \
     'tmp=$(mktemp -d); "$RUNTIME" cp omd-s7f3:/var/log/omd-labs/.s7-f3-result "$tmp/result" && grep -qx timeout "$tmp/result"; rc=$?; rm -rf "$tmp"; exit $rc'
 v_teardown omd-s7f3
 
-# (g) FULL-PIPE + baseline (B4) - the direct_copy write path, REAL probe
+# (g) FULL-PIPE + baseline - the direct_copy write path, REAL probe
 # the old test's fill loop wrote to /dev/null and killed
 # the forwarder, so the pipe was NEVER filled or blocked - it exercised the
 # dead-forwarder path (status=4, covered by (e)), NOT the write path at all.
@@ -388,7 +388,7 @@ v_teardown omd-s7f3
 #     (status=2, the 5 s write deadline, is UNREACHABLE for a pipe in
 #     practice - a full pipe returns EAGAIN instantly and an empty one
 #     drains, so the deadline cannot elapse mid-write; the 5 s deadline
-#     remains the code-level backstop, and the B4 contract's degraded
+#     remains the code-level backstop, and the contract's degraded
 #     outcome is status=1.)
 # The probe's stdout goes to the JOURNAL (no StandardOutput=; the journal is
 # volatile post-stop - EMPIRICAL), so a test-only TEE shim taps the REAL

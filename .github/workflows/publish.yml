@@ -28,7 +28,7 @@
 #     package); the workflow files themselves must exist on the DEFAULT
 #     branch (a repository_dispatch always runs the default-branch copy of
 #     the workflow). The BUILD content, however, is the resolved ref's,
-#     because every build step pins `context: .` to that checkout (A1);
+#     because every build step pins `context: .` to that checkout;
 #   - the caller's token only needs to be authorized for THIS repository
 #     (the dispatch API does not grant registry access);
 #   - HTTP 204 = the event was ACCEPTED, not published. A failed build shows
@@ -41,7 +41,7 @@
 #     runs - it does not pin the package that caused the POST. The exact
 #     installed package is logged per architecture by the build job.
 #
-# BOTH images are published from one checkout (Stage 2, decision 4):
+# BOTH images are published from one checkout:
 #   omd-labs-systemd-vm-base-<os>  - the OMD-less chassis (Dockerfile `base`
 #                                    stage). It moves with the OMD runs on
 #                                    purpose: the OMD image is built FROM the
@@ -59,7 +59,7 @@
 # -amd64/-arm64 are the architecture layers behind each multi-arch tag.
 #
 # Publication is serialized across ALL publishers (this workflow AND
-# release.yml) by ONE shared workflow-level concurrency group (A2): no two
+# release.yml) by ONE shared workflow-level concurrency group: no two
 # publication runs overlap, so mutable arch tags cannot be mixed between runs
 # and the v*/:latest checks are race-free. cancel-in-progress: false (runs
 # are never cancelled). Default (single-slot) pending coalescing is accepted
@@ -131,7 +131,7 @@ jobs:
         run: |
           set -euo pipefail
           omd="$INPUT_OMD"
-          # strict input validation (S1/A5): reject missing/empty, v-prefixed,
+          # strict input validation: reject missing/empty, v-prefixed,
           # malformed or control-character values with a NAMED cause, instead
           # of letting them become a bogus ref that fails later at checkout.
           case "$omd" in
@@ -158,7 +158,7 @@ jobs:
           echo "::notice title=Publish::OMD package $omd, checkout ref $ref, image tag $tag"
 
       # the build content is ALWAYS this checkout (not the event's git context
-      # - A1). The workflow runs the default-branch copy (dispatch semantics);
+      #). The workflow runs the default-branch copy (dispatch semantics);
       # the checked-out code is the resolved ref.
       - name: Check the ref exists (named failure)
         run: |
@@ -194,7 +194,7 @@ jobs:
         with:
           ref: ${{ steps.r.outputs.ref }}
 
-      # A1: one resolved commit for the WHOLE matrix; recorded as a label on
+      # one resolved commit for the WHOLE matrix; recorded as a label on
       # every built image so the source revision is auditable.
       - name: Record the source revision
         id: c
@@ -203,7 +203,7 @@ jobs:
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
           echo "::notice title=Publish::source revision $sha (ref ${{ steps.r.outputs.ref }})"
 
-      # v* no-overwrite guard (A3), demoted from a conditional JOB to a
+      # v* no-overwrite guard, demoted from a conditional JOB to a
       # conditional STEP (2026-11-15 live round): the old job-level
       # `if: startsWith(tag,'v')` made the job SKIP for mutable tags, and a
       # job that `needs` a skipped job is skipped too - so docker_build and
@@ -225,7 +225,7 @@ jobs:
       # Semantics: confirmed present -> skip that artifact; authenticated
       # 404 -> build it; ANY other HTTP code / auth / network error -> FAIL
       # the run (a wrong "absent" would overwrite a released image, so fail
-      # safe). Runs under the shared A2 publication lock, so check->write
+      # safe). Runs under the shared publication lock, so check->write
       # cannot race a concurrent run.
       - name: Check existing release artifacts (v* no-overwrite)
         id: g
@@ -306,7 +306,7 @@ jobs:
           The v* release for tag \`${{ steps.r.outputs.tag }}\` (source
           revision \`${{ steps.c.outputs.commit }}\`) already exists in GHCR -
           all 12 artifacts (8 arch tags + 4 final indexes) were present.
-          Nothing was rebuilt or re-pushed (v* no-overwrite, A3).
+          Nothing was rebuilt or re-pushed (v* no-overwrite).
           EOF
 
   docker_build:
@@ -334,18 +334,11 @@ jobs:
       - name: Check out the repo (pinned to the recorded commit)
         uses: actions/checkout@v7
         with:
-          # A1, pinned to the COMMIT recorded by resolve - not the moving
+          #, pinned to the COMMIT recorded by resolve - not the moving
           # branch ref: a push to the branch between resolve and this step
           # must not change what gets built (the revision label would no
           # longer match the content).
           ref: ${{ needs.resolve.outputs.commit }}
-
-      # Docker Hub publishing is disabled for now; images go to GHCR only.
-      # - name: Log in to Docker Hub
-      #   uses: docker/login-action@v4.8.0
-      #   with:
-      #     username: ${{ secrets.DOCKER_USERNAME }}
-      #     password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Log in to GitHub Docker Registry
         uses: docker/login-action@v4.8.0
@@ -384,19 +377,14 @@ jobs:
             OMD_VERSION=${{ needs.resolve.outputs.omd }}
             INSTALL_COMMON_RETRIES=3
             BUILDKIT_MULTI_PLATFORM=0
-          # A1: source-revision label (single resolved commit for the matrix).
-          # A5: log the installed package version per architecture (the only
+          # source-revision label (single resolved commit for the matrix).
+          # log the installed package version per architecture (the only
           # way to audit which package a mutable tag carries) - recorded via
           # the workflow job log below + the build-args echo.
           labels: |
             org.opencontainers.image.revision=${{ needs.resolve.outputs.commit }}
             org.opencontainers.image.source=https://github.com/ConSol-Monitoring/omd-labs-systemd-vm-forge
             org.opencontainers.image.omd_version=${{ needs.resolve.outputs.omd }}
-          # Docker Hub publishing is disabled for now (GHCR only). The
-          # disabled tag is kept OUT of the tags block on purpose: the
-          # build-push action passes every line of the block to buildx, so a
-          # comment line there becomes an invalid tag.
-          # consol/omd-labs-systemd-vm-${{ matrix.os }}:${{ needs.resolve.outputs.tag }}-${{ matrix.target.platform }}
           tags: |
             ghcr.io/consol-monitoring/omd-labs-systemd-vm-forge/omd-labs-systemd-vm-${{ matrix.os }}:${{ needs.resolve.outputs.tag }}-${{ matrix.target.platform }}
 
@@ -424,7 +412,7 @@ jobs:
           tags: |
             ghcr.io/consol-monitoring/omd-labs-systemd-vm-forge/omd-labs-systemd-vm-base-${{ matrix.os }}:${{ needs.resolve.outputs.tag }}-${{ matrix.target.platform }}
 
-      # A5: log the installed OMD package version for THIS architecture - the
+      # log the installed OMD package version for THIS architecture - the
       # authoritative per-arch provenance audit (the build args / label carry
       # the REQUESTED channel; this carries the package ACTUALLY installed).
       # Pulls the just-pushed arch image (GHCR creds are in scope) and queries
@@ -474,16 +462,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # A1, pinned to the recorded commit (not the moving branch ref) -
+          #, pinned to the recorded commit (not the moving branch ref) -
           # same rationale as in docker_build.
           ref: ${{ needs.resolve.outputs.commit }}
-
-      # Docker Hub publishing is disabled for now (GHCR only).
-      # - name: Log in to Docker Hub
-      #   uses: docker/login-action@v4.8.0
-      #   with:
-      #     username: ${{ secrets.DOCKER_USERNAME }}
-      #     password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Log in to GitHub Docker Registry
         uses: docker/login-action@v4.8.0
@@ -498,14 +479,6 @@ jobs:
       - name: Setup tmate session, see https://github.com/marketplace/actions/debugging-with-tmate
         uses: mxschmitt/action-tmate@v3
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.debug_enabled }}
-
-      # Docker Hub publishing is disabled for now (GHCR only).
-      # - name: push manifest to dockerhub
-      #   run: |
-      #       docker manifest create consol/omd-labs-systemd-vm-${{ matrix.os }}:${{ needs.resolve.outputs.tag }} \
-      #                              consol/omd-labs-systemd-vm-${{ matrix.os }}:${{ needs.resolve.outputs.tag }}-amd64 \
-      #                              consol/omd-labs-systemd-vm-${{ matrix.os }}:${{ needs.resolve.outputs.tag }}-arm64
-      #       docker manifest push consol/omd-labs-systemd-vm-${{ matrix.os }}:${{ needs.resolve.outputs.tag }}
 
       # PER-INDEX skip (v* only): if this final multi-arch index already
       # exists it is retained as-is (no re-push), even when its sibling

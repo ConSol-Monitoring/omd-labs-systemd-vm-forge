@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# S9 - Distro parity (FR-017; SC-008)
+# S9 - Distro parity
 # Runs S1-S8 identically on local/omd-labs-systemd-vm-rocky:<TAG> and
 # local/omd-labs-systemd-vm-debian:<TAG> (distro names swapped: apache2, cron) and asserts
 # identical outcomes: same banners, same exit codes, same listener/port
 # behavior, same UI path, same stop semantics - any divergence is a defect.
-# This is the amd64 arm of SC-008; arm64 is the T3 gate.
+# amd64 only; arm64 is covered by the CI test builds.
 #
 # The scenarios run strictly SEQUENTIALLY (suite contract: scenario runs are
 # never concurrent). Heavy battery scenarios (s6/s7) make the full parity run

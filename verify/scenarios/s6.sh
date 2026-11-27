@@ -153,13 +153,13 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "a" ] || [ "$SUBITEM" = "b" ]; then
         "$RUNTIME exec omd-s6c-re runuser -u badpart -- omd config show MOD_GEARMAN | grep -qx on"
     v_check "(c) retry stored GEARMAND = on (the corrected value)" \
         "$RUNTIME exec omd-s6c-re runuser -u badpart -- omd config show GEARMAND | grep -qx on"
-    v_check "(c) retry: the corrected component is up - 4730 listener (capture non-empty first - N2)" \
+    v_check "(c) retry: the corrected component is up - 4730 listener (capture non-empty first)" \
         "set +e; out=\$($RUNTIME exec omd-s6c-re sh -c 'ss -ltn' 2>/dev/null); [ -n \"\$out\" ] || { echo EMPTY-SS-CAPTURE; exit 1; }; case \$out in *:4730*) exit 0;; esac; exit 1"
     v_teardown omd-s6c-re
 fi
 
 if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "d" ]; then
-    # (d) interrupted-creation recovery matrix (T2b - D6 row 3a)
+    # (d) interrupted-creation recovery matrix (row 3a)
     # the fixtures carry the in-progress marker
     # LAST + the recorded identity + REAL (per-site golden) trees for the
     # variants that reach an omd call; the per-variant EXPECTED outcome is
@@ -319,7 +319,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "f" ]; then
 fi
 
 if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
-    # (g) identity fixtures (round-2 B2)
+    # (g) identity fixtures
     # no-mutation snapshot (content sha256 AND metadata)
     g_snap() { # g_snap <dir> -> single hash
         # same tightening as vol_snap (root metadata + link
@@ -374,9 +374,9 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
     snap_after=$(g_snap "$d")
     v_check "(g4) occupied uid on resume ? exit 1 (code=$g4code)" \
         '[ "$g4code" = "1" ]'
-    v_check "(g4) fatal names the collision (occupied uid / foreign group - F2 validation before any write)" \
+    v_check "(g4) fatal names the collision (occupied uid / foreign group, validated before any write)" \
         'set +e; v_fatal '"$cname"' "occupied by a different account" || v_fatal '"$cname"' "belongs to group"'
-    v_check "(g4) no-mutation: volume byte-identical (identity NOT re-written, no group change - F2 ordering)" \
+    v_check "(g4) no-mutation: volume byte-identical (identity NOT re-written, no group change)" \
         '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
     v_teardown "$cname"
 
@@ -417,7 +417,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         '[ "$g7code" = "1" ]'
     v_check "(g7) fatal names the malformed identity (no account-tool rejection)" \
         'v_fatal "$cname" "malformed recorded identity"'
-    v_check "(g7) no-mutation: volume byte-identical (identity NOT re-written - F2 ordering)" \
+    v_check "(g7) no-mutation: volume byte-identical (identity NOT re-written)" \
         '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
     v_teardown "$cname"
 
@@ -461,7 +461,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         '[ "$g9code" = "1" ]'
     v_check "(g9) fatal names the foreign group (belongs to group 'occgrp')" \
         'v_fatal '"$cname"' "belongs to group"'
-    v_check "(g9) no-mutation: volume byte-identical (F2 ordering)" \
+    v_check "(g9) no-mutation: volume byte-identical" \
         '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
     v_teardown "$cname"
 
@@ -489,7 +489,7 @@ if [ "$SUBITEM" = "all" ] || [ "$SUBITEM" = "g" ]; then
         '[ "$g10code" = "1" ]'
     v_check "(g10) fatal names the inverse collision (exists at gid 1230)" \
         'v_fatal '"$cname"' "already exists at gid 1230"'
-    v_check "(g10) no-mutation: volume byte-identical (identity NOT re-written - F2 ordering)" \
+    v_check "(g10) no-mutation: volume byte-identical (identity NOT re-written)" \
         '[ -n "$snap_after" ] && [ "$snap_after" = "$snap_before" ]'
     v_check "(g10) the ORIGINAL identity line is intact (not overwritten by the failed restore)" \
         'v_vol_probe '"$d"' "grep -qx \"uid='"$FIX_UID"' gid='"$FIX_GID"'\" /w/.omd-labs-site-identity"'

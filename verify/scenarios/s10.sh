@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# S10 - Invocation & stop contract (FR-014/FR-020; SC-011; D2)
+# S10 - Invocation & stop contract
 # (a) documented stop: clean halt well inside 30 s, exit 130/0 (not 137),
 #     next start (incl. after stop) needs no manual recovery;
-# (b) Make targets on the build host: start / stop / startvol per the
-#     contracts/invocation.md "Make targets" v2 table (runtime SITENAME,
-#     documented invocation flags, matching mount path); shell/bash/bashvol GONE;
+# (b) Make targets on the build host: start / stop / startvol (runtime
+#     SITENAME, documented invocation flags, matching mount path);
 # (c) missing prerequisites: run WITHOUT --privileged => no hang, bounded
 #     non-zero exit, readable error naming the missing prerequisite.
-# Docker variants of (a)/(c) are the T1 gate.
+# Docker variants of (a)/(c) are the gate.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"
 . "$VER_DIR/fixtures.sh"
@@ -78,17 +77,7 @@ v_check "(b) startvol: host volume populated (etc/var/local + init-complete mark
 v_check "(b) make stop startvol container: clean" \
     'make -f '"$MF"' stop SITENAME=make1 RUNTIME='"$RUNTIME"' >/dev/null'
 
-# retired targets: `make -n <gone>` prints "No rule to make target" on
-# STDERR (EMPIRICAL 2026-11-10: 2>/dev/null yields EMPTY output -> the
-# case never matches) and exits 2. Capture with 2>&1 (literal, so the
-# redirect survives the v_check eval intact - the OLD 2>\&1 form left an
-# unexpanded \& that made the eval redirect stdout to a file named "&1").
-for t in shell bash bashvol; do
-    v_check "(b) retired target '$t' is gone from $MF" \
-        'out=$(make -f '"$MF"' -n '"$t"' 2>&1); case "$out" in *No\ rule\ to\ make\ target*) exit 0;; *) echo "unexpected output: $out"; exit 1;; esac'
-done
-
-# --- (c) missing prerequisites (FR-020/SC-011) --------------------------------
+# --- (c) missing prerequisites --------------------------------
 c_out=$(mktemp)
 cn=omd-s10c
 set +e

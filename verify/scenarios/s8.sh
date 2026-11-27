@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# S8 - Build-time unit state audit (D8; FR-002/FR-003; N1)
+# S8 - Build-time unit state audit
 # site case: is-enabled matrix + no other-site daemons;
-# no-site case (N1): the vendor OMD unit stays enabled and active,
+# no-site case: the vendor OMD unit stays enabled and active,
 # normal stop + restart cycle works without a site.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"
@@ -90,7 +90,7 @@ v_check "site case: no process runs as an unexpected site user (only auditsite u
 
 v_teardown omd-s8
 
-# --- no-site MOUNT variant (US3-sc5, D6 row 5): a populated host dir
+# --- no-site MOUNT variant (row 5): a populated host dir
 # mounted at a site path WITHOUT SITENAME is left byte-identical and
 # untouched (no account, no markers, no writes) ---
 VOL="$FIXDIR/s8-vol"
@@ -178,7 +178,7 @@ v_check "no-site mount: volume manifest identical before/after (types, ownership
     '[ -n "'"$ck_after"'" ] && [ "'"$ck_after"'" = "'"$ck_before"'" ]'
 v_teardown omd-s8-vol
 
-# --- no-site case (N1 - the unit must stay ENABLED, not disabled offline) ---
+# --- no-site case (the unit must stay ENABLED, not disabled offline) ---
 v_run omd-s8-none "$IMAGE" "$P" ""
 # LATENT RACE (EMPIRICAL: st_site_ns='unknown' twice while the other two
 # captures succeeded): the first exec may land before systemd answers -
@@ -187,19 +187,19 @@ v_wait_ready omd-s8-none "$P" / || true
 st_site_ns=$($RUNTIME exec omd-s8-none systemctl is-enabled omd.service 2>/dev/null | head -n1 || echo unknown)
 st_ready_ns=$($RUNTIME exec omd-s8-none systemctl is-enabled omd-ready 2>/dev/null | head -n1 || echo unknown)
 st_active_ns=$($RUNTIME exec omd-s8-none systemctl is-active omd.service 2>/dev/null | head -n1 || echo unknown)
-v_check "N1: no-site: omd.service enabled ('$st_site_ns'), omd-ready enabled ('$st_ready_ns'), omd.service active as no-op ('$st_active_ns')" \
+v_check "no-site: omd.service enabled ('$st_site_ns'), omd-ready enabled ('$st_ready_ns'), omd.service active as no-op ('$st_active_ns')" \
     'set +e; [ '"$st_site_ns"' = enabled ] && [ '"$st_ready_ns"' = enabled ] && [ '"$st_active_ns"' = active ]'
 
 # same guard as the site case - the old body
 # passed when the ps/id observation FAILED (empty loop -> exit 0).
-v_check "N1: no-site: no site daemons run (no uid>=1000 process user)" \
+v_check "no-site: no site daemons run (no uid>=1000 process user)" \
     'set +e; ps_user_guard omd-s8-none ""; rc=$?; [ $rc -eq 0 ]'
 
 t0=$(date +%s)
 v_stop omd-s8-none >/dev/null
 stop_elapsed=$(( $(date +%s) - t0 ))
 code=$(v_exited_code omd-s8-none)
-v_check "N1: no-site stop -t 30 clean in ${stop_elapsed}s (exit $code, 130/0 not 137 - guarded stop wrapper)" \
+v_check "no-site stop -t 30 clean in ${stop_elapsed}s (exit $code, 130/0 not 137 - guarded stop wrapper)" \
     'set +e; [ '"$stop_elapsed"' -le 30 ] && case '"$code"' in 130|0) ;; *) exit 1;; esac'
 
 $RUNTIME start omd-s8-none
@@ -209,7 +209,7 @@ $RUNTIME start omd-s8-none
 # purely on readiness. Now the final command is the combined test
 # (readiness rc AND omd.service active) - v_check counts only the final
 # command's status (common.sh:344-350).
-v_check "N1: no-site restart: still enabled, still a no-op, ready again (full cycle)" \
+v_check "no-site restart: still enabled, still a no-op, ready again (full cycle)" \
     'set +e; rt=$(v_wait_ready omd-s8-none '"$P"' /); rc=$?; st=$('"$RUNTIME"' exec omd-s8-none systemctl is-active omd.service 2>/dev/null || echo unknown); echo "ready-time=${rt}s omd-active=$st"; [ $rc -eq 0 ] && [ "$st" = active ]'
 
 v_teardown omd-s8-none

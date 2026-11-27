@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S3 - Invalid SITENAME fails fast (US2 sc4; SC-010; FR-007)
+# S3 - Invalid SITENAME fails fast
 # Each invalid name: exit 1 within 30 s, readable error naming the value, nothing left running.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common.sh"

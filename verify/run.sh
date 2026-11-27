@@ -6,7 +6,7 @@
 #   distro:   rocky (default) | debian
 #   tag:      image tag (default: branch-derived, master -> nightly)
 #
-# Rules (quickstart.md Prerequisites):
+# Rules:
 #   - one scenario per invocation; scenario runs are never concurrent
 #   - unique host port per scenario (18451..18461)
 #   - each scenario writes its own uniquely named section of results.md

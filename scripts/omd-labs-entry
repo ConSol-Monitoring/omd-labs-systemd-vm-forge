@@ -1,30 +1,29 @@
 #!/usr/bin/env bash
-# omd-labs-entry - the container entry (research.md D1, D6, D9, C5, C6, C7,
-# C11; D3 layer i).
+# omd-labs-entry - the container entry.
 #
 # CMD ["/usr/local/bin/omd-labs-entry"]. Pre-init bootstrap that runs
 # BEFORE systemd exists:
 #   - resolves SITENAME (runtime; absent and empty are treated IDENTICALLY
-#     => SITE_ACTIVE=0, no site - FR-006/FR-007 edge case; the entry never
-#     reads OMD_SITE as input - FR-008);
-#   - validates a non-empty name against the OMD rule (C6; FR-007 fast
+#     => SITE_ACTIVE=0, no site - edge case; the entry never
+#     reads OMD_SITE as input);
+#   - validates a non-empty name against the OMD rule (fast
 #     fail - before systemd exists, nothing is started);
-#   - reconciles the mount at /omd/sites/$SITE_NAME per the D6 state matrix
+#   - reconciles the mount at /omd/sites/$SITE_NAME the state matrix
 #     (absent/empty => create; persisted => resume; interrupted-init =>
 #     recovery; populated without markers => failure;
 #     not-writable => failure) - every long-running child under a bounded
-#     `timeout` capped by the REMAINING bootstrap budget (D3 layer i, N2:
+#     `timeout` capped by the REMAINING bootstrap budget (
 #     the whole bootstrap cannot exceed 120 s from the t=0 epoch under any
 #     interleaving);
 #   - applies the effective customization on (re)creation paths only
-#     (D4), with the single init-complete commit point after
+#, with the single init-complete commit point after
 #     customization succeeded;
-#   - the SSH credential file (D7);
-#   - writes /run/omd-labs.env (D9), spawns the orphaned log forwarder (C5),
-#     then exec /sbin/init (FR-001 - init owns the lifetime).
+#   - the SSH credential file;
+#   - writes /run/omd-labs.env, spawns the orphaned log forwarder,
+#     then exec /sbin/init (init owns the lifetime).
 #
 # Every failure before exec /sbin/init is a natural non-zero container exit
-# (FR-019 phase 1 - deterministic, no systemd exit machinery involved).
+# (deterministic, no systemd exit machinery involved).
 set -euo pipefail
 
 # T0 = the entry's start epoch: rem_budget() measures the REMAINING
@@ -32,13 +31,13 @@ set -euo pipefail
 # (Must be captured here - a placeholder 0 would make rem_budget subtract
 # 0 from the epoch and report the budget exhausted immediately.)
 T0=$(date +%s)
-BOOTSTRAP_BUDGET=120   # D3 layer i / D1 step 8: end-to-end pre-init bound
+BOOTSTRAP_BUDGET=120   # end-to-end pre-init bound
 
 SITE_ACTIVE=0
 SITE_NAME=""
 SITE_STATE=""          # created-fresh | persisted | recovered | none
-SITE_CUSTOM_APPLIED=0  # D9: 1 when the customization was applied (row 1/3a)
-SITE_CUSTOM_SUMMARY="" # D9: the effective-customization summary line (FR-010)
+SITE_CUSTOM_APPLIED=0  # 1 when the customization was applied (row 1/3a)
+SITE_CUSTOM_SUMMARY="" # the effective-customization summary line
 
 # OMD_ADMIN_PASSWORD: the site web credential (omdadmin) set at creation from the
 # run environment (web-admin-credential capability). Guard is EXACT emptiness only:
@@ -52,7 +51,7 @@ if [ -n "${OMD_ADMIN_PASSWORD:-}" ]; then
     ADMIN_PW_SET=1
 fi
 
-# ---- bounded children (D3 layer i, N2) --------------------------------------
+# ---- bounded children --------------------------------------
 # rem_budget: the REMAINING overall bootstrap budget (120 s - elapsed).
 rem_budget() {
     local el=$(( $(date +%s) - T0 ))
@@ -119,12 +118,12 @@ fatal() {
 }
 
 # ---- helpers -----------------------------------------------------------------
-# the in-image apache user (else omd create --reuse fails - D6 row 1(ii))
+# the in-image apache user (else omd create --reuse fails - row 1(ii))
 APACHE_USER=apache
 [ -r /etc/os-release ] && . /etc/os-release 2>/dev/null || true
 case "${ID:-}" in debian) APACHE_USER=www-data ;; esac
 
-# next free numeric identity (deterministic scan; D6 row 1)
+# next free numeric identity (deterministic scan; row 1)
 alloc_identity() { # prints "uid gid"
     local uid gid
     # first runtime-created site takes 1000/1000 (documented); the scan below
@@ -151,7 +150,7 @@ COMPLETE=""
 IDENTITY=""
 
 # rollback ledger: the bootstrap's OWN created artifacts - never a
-# pre-existing/populated mount, never omd rm (UNVERIFIED semantics - T6).
+# pre-existing/populated mount, never omd rm (UNVERIFIED semantics).
 # per-artifact flags set only after each successful creation -
 # a rollback deletes only what THIS boot created, never a pre-existing account.
 ROLLBACK_CREATED_GROUP=0
@@ -183,7 +182,7 @@ rollback() {
 
 }
 
-# ---- the site path: validate the name (C6, FR-007) --------------------
+# ---- the site path: validate the name --------------------
 site_resolve() {
     # the OMD rule (omd.py:3096 - EMPIRICAL): 1-16 chars, letter/underscore
     # first, then letters/digits/underscore. The pre-check is the fast path;
@@ -201,7 +200,7 @@ site_resolve() {
     echo "omd-labs-entry: SITE_ACTIVE=1 SITE_NAME=${SITE_NAME} (validated)"
 }
 
-# ---- the D6 mount state machine ----------------------------------------
+# ---- the mount state machine ----------------------------------------
 read_recorded_identity() {
     uid=$(sed -n 's/uid=\([^ ]*\).*/\1/p' "$IDENTITY")
     gid=$(sed -n 's/.* gid=\([^ ]*\).*/\1/p' "$IDENTITY")
@@ -217,7 +216,7 @@ register_site_tmpfs() {
 }
 
 site_mount() {
-    # row 4 - not writable => exit 1 naming the location (FR-009)
+    # row 4 - not writable => exit 1 naming the location
     if [ ! -d "$SITE_DIR" ]; then
         if ! mkdir -p "$SITE_DIR" 2>/dev/null; then
             fatal "FATAL: cannot create ${SITE_DIR} - the site path is not writable"
@@ -247,13 +246,13 @@ site_mount() {
             echo "omd-labs-entry: stale in-progress marker on a persisted site - removing (resume path, validated)"
             rm -f "$INPROG"
         fi
-        # FR-012: a persisted site keeps its STORED configuration - supplied
+        # a persisted site keeps its STORED configuration - supplied
         # inputs are NOT applied (the deterministic notice; main-shell
         # resolution in the main shell)
         if [ -n "$EFF_SETTINGS" ]; then
-            # FR-012 deterministic notice (lowercase "not applied" - the
+            # deterministic notice (lowercase "not applied" - the
             # contract string the verification suite asserts case-sensitively)
-            echo "omd-labs-entry: NOTICE - customization inputs were supplied but not applied: site ${SITE_NAME} is a persisted volume - its stored configuration is authoritative (FR-012)"
+            echo "omd-labs-entry: NOTICE - customization inputs were supplied but not applied: site ${SITE_NAME} is a persisted volume - its stored configuration is authoritative"
         fi
         echo "omd-labs-entry: resumed existing site ${SITE_NAME}"
         return 0
@@ -279,7 +278,7 @@ site_mount() {
 
 }
 
-# the D6 row-1 pre-steps (C7: plain omd create refuses on ANY existing tree;
+# the row-1 pre-steps (plain omd create refuses on ANY existing tree;
 # --reuse only needs the version symlink absent + the user_verify invariants)
 create_site() {
     echo "omd-labs-entry: creating site ${SITE_NAME} (row 1)"
@@ -337,7 +336,7 @@ create_site() {
     chown "${SITE_NAME}:omd" "$SITE_DIR"
 
     
-    # (v) omd create --reuse (~3.5 s non-interactive - C7; the "restart
+    # (v) omd create --reuse (~3.5 s non-interactive -; the "restart
     # apache" step is a harmless no-op warning pre-init)
     run_bounded 90 "omd create --reuse ${SITE_NAME}" omd create --reuse "${SITE_NAME}"
 
@@ -347,7 +346,7 @@ create_site() {
 }
 
 # identity validation - the SINGLE gate every path
-# must pass BEFORE any write/mutation (the F2 no-mutation guarantee).
+# must pass BEFORE any write/mutation (the no-mutation guarantee).
 # The volume-recorded identity is data: a
 # malformed/corrupt/malicious file must fail the start, never poison the
 # account tools (useradd -u '' -u 0 are rejected by shadow-utils, but only
@@ -417,7 +416,7 @@ migrate_site_version() { # migrate_site_version - no-op unless the version is fo
     fi
 }
 
-# the D6 row-2 registration restore (C8): the site account is absent in the
+# the row-2 registration restore: the site account is absent in the
 # fresh image - restore it from the recorded identity, then omd enable.
 restore_registration() {
     # an EXISTING same-name account is NOT trusted
@@ -447,7 +446,7 @@ restore_registration() {
     # tools or the identity-file write below)
     validate_identity "$uid" "$gid"
     # uid/gid occupied by a DIFFERENT account => clear fatal, no mutation
-    # (BEFORE any write/mutation - F2 ordering)
+    # (BEFORE any write/mutation)
     if getent passwd "$uid" | grep -qv "^${SITE_NAME}:" && id -u "$uid" >/dev/null 2>&1; then
         fatal "FATAL: uid ${uid} is occupied by a different account ($(getent passwd "$uid" | cut -d: -f1)) - cannot restore site ${SITE_NAME}"
     fi
@@ -501,14 +500,14 @@ restore_registration() {
     echo "omd-labs-entry: registration restored for ${SITE_NAME} (uid=${uid} gid=${gid})"
 }
 
-# ---- D6 row 3a: interrupted-creation recovery -------------------------
+# ---- row 3a: interrupted-creation recovery -------------------------
 recover_interrupted() {
     echo "omd-labs-entry: recovering interrupted first creation of ${SITE_NAME} (in-progress marker present)"
-    # never destroy data (FR-009). Re-run the row-1 steps idempotently with
+    # never destroy data. Re-run the row-1 steps idempotently with
     # per-artifact checks (each no-op-safe when the artifact exists):
     local uid gid
     # settings validated FIRST (fail-fast, no mutation): the account step
-    # below creates a group - the F2 guarantee is that no fail-fast leaves
+    # below creates a group - the guarantee is that no fail-fast leaves
     # the volume mutated
     site_effective_settings
     read_recorded_identity
@@ -562,7 +561,7 @@ recover_interrupted() {
     register_site_tmpfs
     # (iv) home ownership - idempotent
     chown "${SITE_NAME}:omd" "$SITE_DIR"
-    # the version link is CREATION EVIDENCE ONLY, never completion proof (B3):
+    # the version link is CREATION EVIDENCE ONLY, never completion proof:
     # if omd create had not completed, run it (the account + tree exist now;
     # --reuse's user_verify passes). If the version link already exists, the
     # creation had completed - omd enable is the (idempotent) registration.
@@ -577,12 +576,12 @@ recover_interrupted() {
     SITE_STATE=recovered
 }
 
-# ---- the effective customization (D4, FR-010..FR-012) ----------------
+# ---- the effective customization ----------------
 # Channels: (a) the mounted file /etc/omd-labs/site-settings.conf
 # (key=value, # comments) and (b) OMDCFG_<KEY> env vars; ENV WINS per key.
 # Scope: applied ONLY on the (re)creation paths (row 1 create / row 3a
 # recovery). Persisted sites: the stored
-# configuration is authoritative - inputs are NOT applied (the FR-012
+# configuration is authoritative - inputs are NOT applied (the
 # notice is emitted at those paths).
 #
 # INVOCATION (ground truth 2026-11-11, omd.py 5.81: `config` is
@@ -616,7 +615,7 @@ site_hooks_dir() {
 
 # effective settings as lines "KEY<TAB>VALUE" (env wins over file per key;
 # file lines without '=' or with empty keys are invalid-input fatals -
-# they are NOT comments and cannot be silently skipped, FR-011).
+# they are NOT comments and cannot be silently skipped).
 # Sets the GLOBAL EFF_SETTINGS (NOT a stdout capture: a $(...) subshell
 # would swallow a fatal() and let the entry continue - the settings are
 # resolved ONCE in the main shell so an invalid line really stops the
@@ -659,13 +658,13 @@ site_effective_settings() {
     local e key
     for e in ${!OMDCFG_*}; do
         key=${e#OMDCFG_}
-        [ -n "$key" ] || fatal "FATAL: invalid customization env var '${e}' - the key is empty (use OMDCFG_<KEY>=<value>)" "FATAL: nothing was started (pre-init, FR-011)."
+        [ -n "$key" ] || fatal "FATAL: invalid customization env var '${e}' - the key is empty (use OMDCFG_<KEY>=<value>)" "FATAL: nothing was started (pre-init)."
         # an EMPTY KEY via env (OMDCFG_=value) and a
         # control-character value are refused the same way as from the file
         # (env names cannot be empty - the prefix check above - but the
         # VALUE can carry a tab via `env` tooling; the serialization is
         # tab-delimited, so a tab would corrupt a DIFFERENT key's value)
-        case "${!e}" in *$'\t'*|*$'\n'*) fatal "FATAL: the value of env var ${e} contains a tab or newline (not supported)" "FATAL: nothing was started (pre-init, FR-011).";; esac
+        case "${!e}" in *$'\t'*|*$'\n'*) fatal "FATAL: the value of env var ${e} contains a tab or newline (not supported)" "FATAL: nothing was started (pre-init).";; esac
         EFF_SETTINGS="${EFF_SETTINGS}${key}"$'\t'"${!e}"$'\n'
     done
     # env wins per key: last line per key wins (file lines first, env lines
@@ -719,8 +718,8 @@ finalize_creation() {
     rm -f "$INPROG"
 }
 
-# the set-then-show application loop (dependency-aware, FR-010/FR-011).
-# Fatal on the FIRST bad key/value (nothing has started - FR-011).
+# the set-then-show application loop (dependency-aware).
+# Fatal on the FIRST bad key/value (nothing has started).
 # Sets SITE_CUSTOM_APPLIED/SITE_CUSTOM_SUMMARY on success.
 # the apply reuses the PRE-MUTATION parse when the
 # caller already ran site_effective_settings before its first write
@@ -745,7 +744,7 @@ site_customize_apply() {
     done <<<"$conf"
     # dependency-aware (topological) order: a key is DEFERRED while any of
     # its hook depends (CONFIG_<PREREQ>) is present in the EFFECTIVE set
-    # and not yet ORDERED (D4/N3: a dependent key is applied AFTER its
+    # and not yet ORDERED (a dependent key is applied AFTER its
     # prerequisite - GEARMAND_PORT after MOD_GEARMAN). A prereq that is
     # NOT in the effective set imposes no ordering constraint (the hook's
     # depends stays unsatisfied; OMD's own config_set_all re-runs every
@@ -819,7 +818,7 @@ site_customize_apply() {
         rc=0
         out=$(cfg_timeout "$sbt" runuser -u "${SITE_NAME}" -- omd config set "$key" "$val" 2>&1) || rc=$?
         if [ "$rc" -ne 0 ]; then
-            fatal "FATAL: invalid customization ${key}=${val}: omd config set refused it (rc=${rc}; 124 = budget timeout, 137 = killed after ignoring TERM)" "FATAL: nothing was started (pre-init, FR-011). Fix the key/value - run 'runuser -u ${SITE_NAME} -- omd config show <KEY>' for the valid values. omd said: ${out}"
+            fatal "FATAL: invalid customization ${key}=${val}: omd config set refused it (rc=${rc}; 124 = budget timeout, 137 = killed after ignoring TERM)" "FATAL: nothing was started (pre-init). Fix the key/value - run 'runuser -u ${SITE_NAME} -- omd config show <KEY>' for the valid values. omd said: ${out}"
         fi
         # the show: its OWN re-computed share (remaining AFTER the set),
         # capped at 30 s, and never allowed to push the bootstrap past the
@@ -829,9 +828,9 @@ site_customize_apply() {
         [ 30 -lt "$sht" ] && sht=30
         rc=0
         shown=$(cfg_timeout "$sht" runuser -u "${SITE_NAME}" -- omd config show "$key" 2>/dev/null) || rc=$?
-        [ "$rc" -eq 0 ] || fatal "FATAL: invalid customization ${key}=${val}: omd config show failed (rc=${rc}; 124 = budget timeout, 137 = killed) - cannot verify the stored value" "FATAL: nothing was started (pre-init, FR-011). Fix the key/value - run 'runuser -u ${SITE_NAME} -- omd config show <KEY>' for the valid values."
-        [ -n "$shown" ] || fatal "FATAL: invalid customization ${key}=${val}: omd config show returned empty output - cannot verify the stored value" "FATAL: nothing was started (pre-init, FR-011). Fix the key/value - run 'runuser -u ${SITE_NAME} -- omd config show <KEY>' for the valid values."
-        [ "$shown" = "$val" ] || fatal "FATAL: invalid customization ${key}=${val}: the stored value '${shown}' does not match the input - the OMD hook rejected the value silently" "FATAL: nothing was started (pre-init, FR-011). Fix the key/value - run 'runuser -u ${SITE_NAME} -- omd config show <KEY>' for the valid values."
+        [ "$rc" -eq 0 ] || fatal "FATAL: invalid customization ${key}=${val}: omd config show failed (rc=${rc}; 124 = budget timeout, 137 = killed) - cannot verify the stored value" "FATAL: nothing was started (pre-init). Fix the key/value - run 'runuser -u ${SITE_NAME} -- omd config show <KEY>' for the valid values."
+        [ -n "$shown" ] || fatal "FATAL: invalid customization ${key}=${val}: omd config show returned empty output - cannot verify the stored value" "FATAL: nothing was started (pre-init). Fix the key/value - run 'runuser -u ${SITE_NAME} -- omd config show <KEY>' for the valid values."
+        [ "$shown" = "$val" ] || fatal "FATAL: invalid customization ${key}=${val}: the stored value '${shown}' does not match the input - the OMD hook rejected the value silently" "FATAL: nothing was started (pre-init). Fix the key/value - run 'runuser -u ${SITE_NAME} -- omd config show <KEY>' for the valid values."
         applied="${applied}${applied:+, }${key}=${val}"
     done
     SITE_CUSTOM_APPLIED=1
@@ -839,18 +838,18 @@ site_customize_apply() {
     echo "omd-labs-entry: ${SITE_CUSTOM_SUMMARY}"
 }
 
-# ---- the SSH credential file (D7) ------------------------------------
+# ---- the SSH credential file ------------------------------------
 # The documented mount form: -v <key.pub>:/root/.ssh/omd_ssh_keys:ro (the ONLY
 # documented path - the authorized_keys:ro form is unsupported: its mount point
 # IS the copy destination, where a :ro bind cannot be chmodded/overwritten).
-# Copy-not-mutate (B1): the :ro bind is NEVER mutated - no chmod, no write
+# Copy-not-mutate: the :ro bind is NEVER mutated - no chmod, no write
 # targets the source. The destination is image-owned: /root/.ssh
 # (0700 root:root via install -d) + /root/.ssh/authorized_keys (0644 -
 # sshd StrictModes rejects a group/other-writable key file). Malformed or
-# empty key file => exit 1 pre-init, naming the file (FR-019 class, D7:
+# empty key file => exit 1 pre-init, naming the file (
 # a broken key file = no SSH access, which the readiness gate would
 # otherwise mask as a container bug). No key mounted => sshd up but
-# unusable - the documented expected state (FR-003: no baked secret;
+# unusable - the documented expected state (no baked secret;
 # root remains reachable via exec).
 site_ssh() {
     local src=/root/.ssh/omd_ssh_keys
@@ -861,7 +860,7 @@ site_ssh() {
     fi
     [ -f "$src" ] || return 0
     echo "omd-labs-entry: SSH credential file found - validating (per line) + copying (source never mutated)"
-    # (1) validate (D7): non-empty, at least one REAL key, and every
+    # (1) validate: non-empty, at least one REAL key, and every
     # non-comment line a well-formed OpenSSH public key. TWO passes per
     # line: (i) the contract shape regex (type + base64 blob + optional
     # comment - `.*` comment part, since OpenSSH allows multi-word
@@ -869,7 +868,7 @@ site_ssh() {
     # (ssh-keygen -l on the single line) as the validity gate - a
     # regex-shaped but corrupt key (space inside the blob, bogus type,
     # type/blob mismatch) fails here, not at sshd login time. A broken key
-    # file = no SSH access; fail pre-init (FR-019 class), naming the file
+    # file = no SSH access; fail pre-init, naming the file
     # AND the offending line.
     if [ ! -s "$src" ]; then
         fatal "FATAL: SSH public key file at ${src} is empty - a broken key file means no SSH access. No site was started."
@@ -905,7 +904,7 @@ site_ssh() {
 # ---- main --------------------------------------------------------------------
 echo "omd-labs-entry: pre-init bootstrap (container start)"
 
-# the prerequisite check (FR-020/SC-011) - readable error, never hang
+# the prerequisite check - readable error, never hang
 if [ "$(id -u)" != "0" ]; then
     fatal "FATAL: omd-labs requires root inside the container (run with --privileged, the documented default - see README 'Runtime prerequisites')"
 fi
@@ -940,7 +939,7 @@ if ! mkdir -p /run/systemd/system/omd-ready.service.d ||
 fi
 
 if [ -n "${SITENAME:-}" ]; then
-    # (Stage 2, base image) the OMD package MUST be present before ANY site
+    # the OMD package MUST be present before ANY site
     # filesystem mutation: the site bootstrap needs the OMD group + the
     # Apache user (omd group absent on the OMD-less base image), and without
     # the check a bad SITENAME boot left a PARTIAL /omd/sites/<name> behind
@@ -951,7 +950,7 @@ if [ -n "${SITENAME:-}" ]; then
     # BEFORE site_resolve (no filesystem mutation either way) and before
     # site_mount (mutation starts at SITE_DIR creation) - the no-site path
     # is untouched, and the OMD image passes this trivially (same scripts
-    # in both images - Stage 2 decision 4).
+    # in both images).
     [ -x /usr/bin/omd ] || fatal "FATAL: OMD is not installed in this image (the base image is chassis-only). Install an OMD package first - the labs.consol.de repositories are already configured (dnf install omd-labs-edition / apt-get install omd-labs-edition, or omd-<ver>-labs-edition / omd-labs-edition-daily) - then re-run with SITENAME."
     # CRITICAL: the site path + validation use SITE_NAME (the RESOLVED value);
     # it must be taken from the runtime SITENAME before site_resolve validates
@@ -962,14 +961,14 @@ if [ -n "${SITENAME:-}" ]; then
     INPROG="${SITE_DIR}/.omd-labs-init-inprogress"
     COMPLETE="${SITE_DIR}/.omd-labs-init-complete"
     IDENTITY="${SITE_DIR}/.omd-labs-site-identity"
-    site_mount        # the D6 state machine
+    site_mount        # the state machine
 fi
 # no-site path (row 5): the mount is left untouched (no account, no markers,
-# no writes - FR-006)
+# no writes)
 
-site_ssh              # D7
+site_ssh
 
-# /run/omd-labs.env (D9) - systemd EnvironmentFile syntax: NAME="value"
+# /run/omd-labs.env - systemd EnvironmentFile syntax: NAME="value"
 write_env() { # write_env <SITE_ACTIVE> <SITE_NAME> <SITE_CUSTOM_APPLIED> [summary...]
     local active=$1 name=$2 applied=$3; shift 3 || true
     local summary=""
@@ -994,12 +993,12 @@ else
     write_env "0" "" "0" "no site - base services only"
 fi
 
-# the orphaned log forwarder (C5) - CRITICAL: no stdout redirection (it must
+# the orphaned log forwarder - CRITICAL: no stdout redirection (it must
 # inherit fd 1 = the container log pipe; the only writable handle after init
 # reopens its stdio to /dev/null). Spawned before exec /sbin/init; reparented
 # to systemd - it outlives the entry. Pure logger - its death degrades only
-# the log channel, never the exit path (D3). Its PID -> /run/fwd.pid (the
-# probe's direct-copy target - D3 step 6).
+# the log channel, never the exit path. Its PID -> /run/fwd.pid (the
+# probe's direct-copy target).
 /usr/local/bin/omd-labs-forwarder &
 echo $! > /run/fwd.pid
 
@@ -1009,5 +1008,5 @@ else
     echo "omd-labs-entry: no site - base services only (systemd starting)"
 fi
 
-# (e) exec /sbin/init - init owns the lifetime (FR-001)
+# (e) exec /sbin/init - init owns the lifetime
 exec /sbin/init

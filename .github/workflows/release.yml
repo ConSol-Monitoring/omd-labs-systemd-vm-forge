@@ -2,9 +2,9 @@
 # package (omd-<maj>.<min>-labs-edition from the stable repo) and publishes
 # BOTH tags:
 #   :v<maj>.<min>  - the immutable release tag
-#   :latest        - re-pointed to this release, GATED (see A4 guard below)
+#   :latest        - re-pointed to this release, GATED (see guard below)
 #
-# NOTE (A5 correction): test builds for this ref run via ci.yml on the PUSH of
+# NOTE: test builds for this ref run via ci.yml on the PUSH of
 # the tag is INCORRECT - ci.yml has NO tag trigger (push branches + PR +
 # dispatch only). Tag pushes are test-built only if you also push the ref; the
 # tag-push itself triggers ONLY this workflow.
@@ -12,7 +12,7 @@
 # A manual workflow_dispatch with a `version` input is the fallback
 # (re)publish path, with a `force_latest` override.
 #
-# BOTH images are published from one checkout (Stage 2): the OMD image
+# BOTH images are published from one checkout: the OMD image
 # (Dockerfile `omd` stage) and the OMD-less chassis (Dockerfile `base` stage).
 # The base `:v*` is cut alongside the OMD `:v*` under the same no-overwrite
 # rule; the base `:latest` is re-pointed under the same guard.
@@ -22,7 +22,7 @@
 # release); a partial release is resumed. nightly/latest are mutable.
 #
 # Publication is serialized across ALL publishers (this workflow AND
-# publish.yml) by ONE shared workflow-level concurrency group (A2),
+# publish.yml) by ONE shared workflow-level concurrency group,
 # cancel-in-progress: false.
 
 name: Release (tag push)
@@ -61,7 +61,7 @@ env:
   FORCE_LATEST: ${{ inputs.force_latest }}
 
 jobs:
-  # resolve version -> checkout ref + record the source commit (A1)
+  # resolve version -> checkout ref + record the source commit
   resolve:
     runs-on: ubuntu-24.04
     permissions:
@@ -80,7 +80,7 @@ jobs:
           else
             ver="$VERSION"
           fi
-          # strict input validation (A5): bare numeric version only.
+          # strict input validation: bare numeric version only.
           case "$ver" in
             "") echo "::error::empty version - expected a bare version like 5.80 (no 'v' prefix)"; exit 1;;
           esac
@@ -123,7 +123,7 @@ jobs:
       - name: Check out the repo (the release tag)
         uses: actions/checkout@v7
         with:
-          # the tag (A1: the build content is the tag's tree, not the event's
+          # the tag (the build content is the tag's tree, not the event's
           # default-branch context): the resolved, validated step output - NOT
           # a self-reference to this job's own outputs
           ref: v${{ steps.r.outputs.ver }}
@@ -135,14 +135,14 @@ jobs:
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
           echo "::notice title=Release::source revision $sha (ref v${{ steps.r.outputs.ver }})"
 
-  # v* no-overwrite guard (A3) + current :latest version metadata (A4).
+  # v* no-overwrite guard + current :latest version metadata.
   # Authenticated GHCR reads only: 12 artifacts for the candidate v<ver>
   # (8 arch tags + 4 final indexes; per-arch outputs gate the build steps,
   # per-index outputs the manifest steps), plus the current :latest's
   # version read from the CONFIG BLOB label of its amd64 image
   # (org.opencontainers.image.omd_version - labels are NOT in the manifest
   # JSON). ANY auth / network / non-404 error -> FAIL (fail safe). Runs
-  # under the shared A2 lock. Unlike the publish.yml guard, this job is
+  # under the shared lock. Unlike the publish.yml guard, this job is
   # UNCONDITIONAL (a release always needs the check) and therefore has no
   # skip-cascade risk.
   release_guard:
@@ -234,7 +234,7 @@ jobs:
             done
           done
           echo "all_exist=$all_exist" >> "$GITHUB_OUTPUT"
-          # Current :latest version (A4). The omd_version label lives in the
+          # Current :latest version. The omd_version label lives in the
           # image CONFIG BLOB (config.Labels), NOT in any manifest JSON -
           # the old code jq'd the manifest and always read empty. Path: the
           # multi-arch :latest INDEX (the OMD rocky image) -> its amd64
@@ -255,7 +255,7 @@ jobs:
             # is `.digest` (OCI image-index spec) - the CONFIG descriptor
             # exists only inside the fetched manifest. (First implementation
             # read `.config.digest` from the entry: empty for every real
-            # index -> A4 always "unknown" -> refused normal promotion.)
+            # index -> always "unknown" -> refused normal promotion.)
             man_digest=$(jq -r '[.manifests[]? | select(.platform.architecture == "amd64" and .platform.os == "linux")] | .[0].digest // empty' "$idx_f")
             if [ -n "$man_digest" ]; then
               mcode=$(curl -sL -o "$man_f" -w '%{http_code}' \
@@ -304,7 +304,7 @@ jobs:
       # Run summary for the all-exist case: distinguishes "release
       # artifacts unchanged" (no rebuild, no v-manifest re-push) from
       # "nothing published" (the :latest step below may STILL re-point
-      # :latest if the A4 guard permits it - that is not an artifact write
+      # :latest if the guard permits it - that is not an artifact write
       # to the immutable v* release).
       - name: Summary - release artifacts unchanged
         if: ${{ steps.g.outputs.all_exist == 'true' }}
@@ -319,9 +319,9 @@ jobs:
           ## Release artifacts unchanged
           All 12 artifacts of \`v${{ needs.resolve.outputs.ver }}\` (8 arch
           tags + 4 final indexes) already exist in GHCR - nothing was
-          rebuilt or re-pushed (v* no-overwrite, A3). The \`:latest\` step
+          rebuilt or re-pushed (v* no-overwrite). The \`:latest\` step
           may still run: it re-points \`:latest\` (a mutable tag) and is
-          gated by the A4 promotion guard, not by no-overwrite.
+          gated by the promotion guard, not by no-overwrite.
           EOF
 
   docker_build:
@@ -349,17 +349,10 @@ jobs:
       - name: Check out the repo (pinned to the recorded commit)
         uses: actions/checkout@v7
         with:
-          # A1, pinned to the COMMIT recorded by resolve - not the
+          #, pinned to the COMMIT recorded by resolve - not the
           # tag ref, which is not moving for tags but the pin makes
-          # the A1 guarantee explicit and identical to the label.
+          # the guarantee explicit and identical to the label.
           ref: ${{ needs.resolve.outputs.commit }}
-
-      # Docker Hub publishing is disabled for now; images go to GHCR only.
-      # - name: Log in to Docker Hub
-      #   uses: docker/login-action@v4.8.0
-      #   with:
-      #     username: ${{ secrets.DOCKER_USERNAME }}
-      #     password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Log in to GitHub Docker Registry
         uses: docker/login-action@v4.8.0
@@ -399,8 +392,6 @@ jobs:
             org.opencontainers.image.revision=${{ needs.resolve.outputs.commit }}
             org.opencontainers.image.source=https://github.com/ConSol-Monitoring/omd-labs-systemd-vm-forge
             org.opencontainers.image.omd_version=v${{ needs.resolve.outputs.ver }}
-          # Docker Hub publishing is disabled for now (GHCR only).
-          # consol/omd-labs-systemd-vm-${{ matrix.os }}:v${{ needs.resolve.outputs.ver }}-${{ matrix.target.platform }}
           tags: |
             ghcr.io/consol-monitoring/omd-labs-systemd-vm-forge/omd-labs-systemd-vm-${{ matrix.os }}:v${{ needs.resolve.outputs.ver }}-${{ matrix.target.platform }}
 
@@ -426,7 +417,7 @@ jobs:
           tags: |
             ghcr.io/consol-monitoring/omd-labs-systemd-vm-forge/omd-labs-systemd-vm-base-${{ matrix.os }}:v${{ needs.resolve.outputs.ver }}-${{ matrix.target.platform }}
 
-      # A5: log the installed OMD package version for THIS architecture.
+      # log the installed OMD package version for THIS architecture.
       - name: Log installed OMD package version (per arch)
         run: |
           OS=${{ matrix.os }}
@@ -446,7 +437,7 @@ jobs:
 
   manifest:
     # Speaking job name (2026-11-17): this job assembles AND pushes BOTH
-    # multi-arch indexes (omd + base) for its distro (and, gated by A4,
+    # multi-arch indexes (omd + base) for its distro (and, gated by the promotion guard,
     # re-points both :latest tags); the old auto-name said only "manifest".
     name: "push manifests omd & base (multi-arch): ${{ matrix.os }}"
     runs-on: ubuntu-24.04
@@ -464,9 +455,9 @@ jobs:
       - name: Check out the repo (pinned to the recorded commit)
         uses: actions/checkout@v7
         with:
-          # A1, pinned to the COMMIT recorded by resolve - not the
+          #, pinned to the COMMIT recorded by resolve - not the
           # tag ref, which is not moving for tags but the pin makes
-          # the A1 guarantee explicit and identical to the label.
+          # the guarantee explicit and identical to the label.
           ref: ${{ needs.resolve.outputs.commit }}
 
       - name: Log in to GitHub Docker Registry
@@ -480,7 +471,7 @@ jobs:
         uses: mxschmitt/action-tmate@v3
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.debug_enabled }}
 
-      # A4: decide whether to re-point :latest to this candidate.
+      # decide whether to re-point :latest to this candidate.
       # Promote only if: force_latest override, OR :latest absent (first
       # release), OR candidate > current :latest (NUMERIC compare - not git-tag
       # sort, not "highest v*"). A present-but-unlabeled :latest (unknown
@@ -489,7 +480,7 @@ jobs:
       # label value `latest` (the resolved input, not a number) - it is
       # non-numeric by design and therefore requires force_latest; that is
       # the retained unknown-metadata policy, not a parsing defect.
-      - name: :latest promotion guard (A4)
+      - name: :latest promotion guard
         id: calc
         run: |
           set -euo pipefail
@@ -547,10 +538,10 @@ jobs:
                                    "$IMG:v${{ needs.resolve.outputs.ver }}-arm64"
             docker manifest push "$IMG:v${{ needs.resolve.outputs.ver }}"
 
-      # re-point :latest to this release (gated by the A4 calc step above).
+      # re-point :latest to this release (gated by the calc step above).
       # For the OMD image and the base image (base :latest re-pointed under
       # the same guard - the base has no OMD version, so its :latest is
-      # governed by the associated release, per A4).
+      # governed by the associated release).
       - name: push :latest manifests to github (gated)
         if: ${{ steps.calc.outputs.promote == 'true' }}
         run: |

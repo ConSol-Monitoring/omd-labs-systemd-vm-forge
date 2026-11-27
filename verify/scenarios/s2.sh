@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S2 - Named site via SITENAME: create, resume, site-start baseline (US2, US4 sc4; SC-002; FR-004/FR-005)
+# S2 - Named site via SITENAME: create, resume, site-start baseline
 # Volume-content checks run through the ROOT probe helpers (v_vol_*): after
 # the first start the entry chowns the volume top dir to site:omd 0750 and
 # the host user (uid 1000) gets EACCES - EMPIRICAL 2026-11-10.
@@ -38,7 +38,7 @@ v_check "restart same container reaches ready again" \
 v_check "log shows 'resumed existing site $SITE' (no re-creation)" \
     '_lg=$("$RUNTIME" logs omd-s2 2>/dev/null); case "$_lg" in *"resumed existing site $SITE"*) ;; *) exit 1;; esac'
 
-# --- fresh replacement container: registration restored (D6 row 2) ---
+# --- fresh replacement container: registration restored (row 2) ---
 v_teardown omd-s2
 v_run omd-s2b "$IMAGE" "$P" "" -e SITENAME=$SITE $(v_vol "$VOLDIR" /omd/sites/$SITE z)
 v_check "replacement container resumes (account absent in fresh image)" \
@@ -49,7 +49,7 @@ v_check "replacement: omd status $SITE rc 0" \
     "$RUNTIME exec omd-s2b omd status $SITE"
 v_teardown omd-s2b
 
-# --- SC-002: two concurrent containers, different SITENAME, each its own site ---
+# ---: two concurrent containers, different SITENAME, each its own site ---
 # Each container's system edge apache carries ONLY its own site's vhost
 # (/omd/apache is image-FS, not the volume). Container A publishes the
 # scenario port; container B publishes none (two pasta forwarders cannot
@@ -59,7 +59,7 @@ V1="$FIXDIR/s2cc-a"; V2="$FIXDIR/s2cc-b"
 v_vol_wipe "$V1" || true; mkdir -p "$V1"
 v_vol_wipe "$V2" || true; mkdir -p "$V2"
 v_run omd-s2c1 "$IMAGE" "$P" "" -e SITENAME=s2siteA $(v_vol "$V1" /omd/sites/s2siteA z)
-v_check "SC-002: concurrent site A ready (/s2siteA/ via published edge)" \
+v_check "concurrent site A ready (/s2siteA/ via published edge)" \
     'set +e; rt=$(v_wait_ready omd-s2c1 '"$P"' /s2siteA/); rc=$?; echo "ready-time=${rt}s"; exit $rc'
 # NOTE: raw run (not v_run) so NO host port is published - two pasta
 # forwarders cannot bind the same host port; B is probed in-container
@@ -76,13 +76,13 @@ set -e
 # B's edge is probed from inside container B on loopback (its edge apache
 # answers /s2siteB/; curl rc 0 = an HTTP answer, i.e. 302/200 - the OMD
 # login redirect)
-v_check "SC-002: concurrent site B ready (gate active + /s2siteB/ on its own edge)" \
+v_check "concurrent site B ready (gate active + /s2siteB/ on its own edge)" \
     'set +e; deadline=${READY_DEADLINE:-360}; t0=$SECONDS; while (( SECONDS - t0 < deadline )); do v_running omd-s2c2 || { echo "B exited (code $(v_exited_code omd-s2c2))"; exit 1; }; st=$($RUNTIME exec omd-s2c2 systemctl is-active omd-ready 2>/dev/null || echo unknown); if [ "$st" = active ]; then $RUNTIME exec omd-s2c2 sh -c "curl -sk -o /dev/null --max-time 4 https://127.0.0.1/s2siteB/" && { echo "ready-time=$((SECONDS - t0))s"; exit 0; }; fi; sleep 1; done; echo "B not ready within $deadline s"; exit 1'
-v_check "SC-002: site A still serving WHILE B runs (no interference, both up)" \
+v_check "site A still serving WHILE B runs (no interference, both up)" \
     "curl -sk -o /dev/null -w '%{http_code}' --max-time 5 https://127.0.0.1:$P/s2siteA/ | grep -E '^(302|200)$'"
-v_check "SC-002: omd status of BOTH sites rc 0 (independent site daemons)" \
+v_check "omd status of BOTH sites rc 0 (independent site daemons)" \
     'set +e; out=$( { '"$RUNTIME"' exec omd-s2c1 omd status s2siteA >/dev/null 2>&1 && echo A0 || echo AX; '"$RUNTIME"' exec omd-s2c2 omd status s2siteB >/dev/null 2>&1 && echo B0 || echo BY; } ); echo "$out"; case "$out" in *A0*B0*) exit 0;; *) exit 1;; esac'
-v_check "SC-002: both volumes populated independently (root probe)" \
+v_check "both volumes populated independently (root probe)" \
     'v_vol_ls '"$V1"' .omd-labs-init-complete etc && v_vol_ls '"$V2"' .omd-labs-init-complete etc'
 v_teardown omd-s2c2 omd-s2c1
 

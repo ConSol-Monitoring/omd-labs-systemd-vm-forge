@@ -5,7 +5,7 @@
 #   set -euo pipefail
 # before sourcing this file. This library itself sets no shell options.
 #
-# Conventions (contracts/invocation.md, quickstart.md Prerequisites):
+# Conventions:
 #   - runtime: podman (default) or docker via RUNTIME=docker
 #   - invocation: podman --systemd=always --privileged / docker --privileged
 #   - stop: <rt> stop -t 30 / <rt> stop --stop-timeout 30
@@ -80,7 +80,7 @@ v_port() { # v_port <scenario> [slot]
         s7)   p=18461;;
         s8)   p=18460;;
         s10)  p=18449;;
-        # Stage 2 base-image scenarios (B6). Reuse freed ports - scenario runs
+        # base-image scenarios. Reuse freed ports - scenario runs
         # are NEVER concurrent (one per invocation), so reuse is safe (as
         # s2/s3 reuse 18453, s6d/s8 reuse 18460).
         s11a)  p=18451;;    # base no-site boot (reuse s1)
