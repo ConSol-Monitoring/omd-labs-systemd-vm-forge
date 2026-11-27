@@ -21,6 +21,7 @@ function install_common_rocky() {
   dnf -y update
   dnf -y install \
     which \
+    procps-ng \
     lsof \
     vim \
     git \
