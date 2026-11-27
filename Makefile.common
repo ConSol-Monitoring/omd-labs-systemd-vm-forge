@@ -1,9 +1,6 @@
-# This file is used to manage local images
-# depending of the current dir and branch.
-# Branch 'master' leads to no tag (=latest),
-# others to "local/[dirname]:[branchname]"
-# the build hook (hooks/build) derives the Dockerfile name from DOCKER_REPO:
-# Dockerfile.omd-labs-systemd-vm-<distro>
+# Local image builds and the documented start/stop invocation.
+# Image name: local/omd-labs-systemd-vm[-base]-<distro>:<branch>, with
+# master tagged as nightly. Build from Dockerfile.omd-labs-systemd-vm-<distro>.
 #
 # FLAVOR selects the image target:
 #   omd   (default) - the OMD-preinstalled image (Dockerfile's final/`omd`
@@ -36,8 +33,7 @@ ifeq ($(FLAVOR),base)
 else
     REPO = local/omd-labs-systemd-vm-$(DISTRO)
 endif
-BRANCH=$(shell git rev-parse --abbrev-ref HEAD)
-# BRANCH=TAG, but "master"="nightly"
+# tag = the git branch, but master = nightly
 TAG  = $(shell git rev-parse --abbrev-ref HEAD | sed 's/master/nightly/')
 # the final image name
 IMAGE=$(REPO):$(TAG)
@@ -75,19 +71,14 @@ endif
 # Overridable: make ... SELABEL=
 SELABEL ?= $(shell getenforce 2>/dev/null | grep -qx Enforcing && printf ':z')
 
-export DOCKER_REPO=index.docker.io/consol/omd-labs-$(DISTRO)
-export IMAGE_NAME=$(IMAGE)
-export SOURCE_BRANCH=$(BRANCH)
-export FLAVOR
-
-# hooks/build maps FLAVOR to the Dockerfile target independently.
+# OMD package channel for `make build`: master (daily), latest (stable) or X.YY
+OMD_VERSION ?= master
 
 .PHONY: build start startvol stop echo
 
 build:
-	# the hook is also executed on Docker Hub
-	./hooks/build
-	@echo "Successfully built" $(IMAGE)
+	$(RUNTIME) build -f Dockerfile.omd-labs-systemd-vm-$(DISTRO) --target $(FLAVOR) \
+	--build-arg OMD_VERSION=$(OMD_VERSION) -t $(IMAGE) .
 
 # documented invocation: runtime SITENAME + the privileged flags.
 start:
@@ -107,7 +98,7 @@ startvol:
 	-e SITENAME=$(SITENAME) $(IMAGE)
 endif
 
-# documented stop (research.md D2): the image's STOPSIGNAL SIGRTMIN+3 does
+# documented stop: the image's STOPSIGNAL SIGRTMIN+3 does
 # the ordered halt; -t 30 = the documented timeout (works on docker and
 # podman). Clean halt exits 130 (privileged) / 0 (rootless) — NOT a failure.
 stop:
