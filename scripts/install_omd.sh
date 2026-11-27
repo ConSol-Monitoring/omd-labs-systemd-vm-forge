@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # $1 = OS
-# $2 = OMD version: master (daily; alias nightly), latest (stable) or X.YY
+# $2 = OMD version: master (daily; alias nightly), latest (stable), a release
+#      like 5.80, or a dated daily like 5.81.20261126
 
 # script must fail on errors, otherwise build would just continue and result in a broken image
 set -e
@@ -11,7 +12,7 @@ function main() {
   case $VERSION in
     nightly) VERSION=master;;
     master|latest|[0-9]*.[0-9]*) ;;
-    *) { echo "OMD_VERSION '$VERSION' is invalid: use master (alias nightly), latest, or a release like 5.80" >&2; exit 1; };;
+    *) { echo "OMD_VERSION '$VERSION' is invalid: use master (alias nightly), latest, a release like 5.80, or a dated daily like 5.81.20261126 (only the most recent dailies stay in the repository)" >&2; exit 1; };;
   esac
 
   case $1 in
