@@ -587,7 +587,9 @@ This section explains how the VM-like behavior is assembled. The
 [Rocky Dockerfile](Dockerfile.omd-labs-systemd-vm-rocky),
 [Debian Dockerfile](Dockerfile.omd-labs-systemd-vm-debian),
 [bootstrap](scripts/omd-labs-entry), and [systemd units](units/) are the
-implementation references.
+implementation references. [INTERNALS.md](INTERNALS.md) explains the
+mechanisms in depth: systemd as PID 1, site creation before init, the site
+tmpfs, and how the site identity survives container replacement.
 
 ### Image layers and package installation
 
