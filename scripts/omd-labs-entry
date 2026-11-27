@@ -906,10 +906,10 @@ echo "omd-labs-entry: pre-init bootstrap (container start)"
 
 # the prerequisite check - readable error, never hang
 if [ "$(id -u)" != "0" ]; then
-    fatal "FATAL: omd-labs requires root inside the container (run with --privileged, the documented default - see README 'Runtime prerequisites')"
+    fatal "FATAL: omd-labs requires root inside the container - do not override the user (see README 'Handoff to PID 1 and service ownership')"
 fi
 if [ -d /sys/fs/cgroup ] && [ ! -w /sys/fs/cgroup ]; then
-    fatal "FATAL: /sys/fs/cgroup is not writable - the container lacks the capabilities systemd needs. Run with --privileged (documented default) or the reduced recipe: --cap-add=SYS_ADMIN --cap-add=MKNOD --tmpfs=/run --tmpfs=/run/lock --tmpfs=/tmp (README 'Runtime prerequisites'). Host must use cgroup v2."
+    fatal "FATAL: /sys/fs/cgroup is not writable - the container lacks the capabilities systemd needs. Podman: run with --privileged --systemd=always. Docker: run with --privileged --tmpfs /run --tmpfs /run/lock (README 'Handoff to PID 1 and service ownership'). Host must use cgroup v2."
 fi
 
 # Validate readiness settings before any site or volume mutation.
