@@ -561,19 +561,21 @@ podman build -f Dockerfile.omd-labs-systemd-vm-rocky --target base \
   -t local/omd-labs-systemd-vm-base-rocky:nightly .
 ```
 
-After the Podman build above, you can also start and stop the local image
-with the Makefile:
+The Makefile wraps the same build and the documented start and stop:
 
 ```bash
+make -f Makefile.omd-labs-systemd-vm-rocky build RUNTIME=podman
+make -f Makefile.omd-labs-systemd-vm-rocky build RUNTIME=podman FLAVOR=base
 make -f Makefile.omd-labs-systemd-vm-rocky start RUNTIME=podman SITENAME=demo
 make -f Makefile.omd-labs-systemd-vm-rocky stop RUNTIME=podman SITENAME=demo
 ```
 
-Pass `RUNTIME=podman` to Make's `start`, `startvol`, and `stop` targets;
-their default is Docker. The Make `build` target always calls Docker, even
-with `RUNTIME=podman`, so use `podman build` as shown above on a Podman host.
-Make derives the local tag from the branch (`master` → `nightly`); use the
-matching local tag when building for these targets.
+With Docker, use `RUNTIME=docker` (the Makefile default) in the same
+commands. `RUNTIME` only selects the tool: Podman and Docker build the same
+image from the same Dockerfile, but each keeps its own local image store, so
+build with the runtime you will run it with. `build` takes `OMD_VERSION`
+(default `master`). Make derives the local tag from the branch (`master` →
+`nightly`).
 `FLAVOR=base` selects the base build. `startvol` requires an existing
 absolute `VOLUME` directory and the matching `SITENAME`. Full-image Make
 runs default to `SITENAME=demo`, unlike direct runs, which default to no
