@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # $1 = OS
-# $2 = OMD version (master/latest/vX.XX)
+# $2 = OMD version: master (daily; alias nightly), latest (stable) or X.YY
 
 # script must fail on errors, otherwise build would just continue and result in a broken image
 set -e
 set -x
 
 function main() {
-  BRANCH=$2
-  BRANCH=${BRANCH#refs/heads/}
-  BRANCH=${BRANCH#v}
+  VERSION=$2
+  case $VERSION in
+    nightly) VERSION=master;;
+    master|latest|[0-9]*.[0-9]*) ;;
+    *) { echo "OMD_VERSION '$VERSION' is invalid: use master (alias nightly), latest, or a release like 5.80" >&2; exit 1; };;
+  esac
 
   case $1 in
-    rocky)  install_omd_rocky  $BRANCH;;
-    debian) install_omd_debian $BRANCH;;
+    rocky)  install_omd_rocky  $VERSION;;
+    debian) install_omd_debian $VERSION;;
     *) { echo "$1: Unknown OS type!"; exit 1; }
   esac
 

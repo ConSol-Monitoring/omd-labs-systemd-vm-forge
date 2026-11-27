@@ -530,7 +530,7 @@ podman build -f Dockerfile.omd-labs-systemd-vm-debian \
 ```
 
 Use the Debian Dockerfile for Debian.
-`OMD_VERSION=master` selects the daily/testing package; `latest` selects
+`OMD_VERSION=master` (alias `nightly`) selects the daily/testing package; `latest` selects
 stable; a release such as `5.80` selects its versioned stable package.
 Only even minor versions are stable releases; odd minors are reached
 through the nightly track. The image tag itself does not choose a package.

@@ -71,7 +71,7 @@ endif
 # Overridable: make ... SELABEL=
 SELABEL ?= $(shell getenforce 2>/dev/null | grep -qx Enforcing && printf ':z')
 
-# OMD package channel for `make build`: master (daily), latest (stable) or X.YY
+# OMD package channel for `make build`: master (daily, alias nightly), latest (stable) or X.YY
 OMD_VERSION ?= master
 
 .PHONY: build start startvol stop echo
