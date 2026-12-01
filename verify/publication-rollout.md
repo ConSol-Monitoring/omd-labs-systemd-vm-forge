@@ -31,8 +31,24 @@ tag; they have not been performed in this workspace.
    preserves every retained tag and artifact; otherwise record the tag and
    resolve it manually. Verify the dated and `latest` tags remain intact.
 
-Pending live work: dispatches, registry digest and package inspection, and
-obsolete base tag inventory and removal. The sandbox could not resolve GitHub; outside it, GitHub authentication succeeded
-but package inventory returned HTTP 403 because the token lacks `read:packages`.
-No registry deletion has been attempted. The new workflows also must be merged
-before dispatch, so live verification has not yet been run.
+## Results (2026-12-01)
+
+Workflows merged at `c5c5ffb` and run live with a token carrying `read:packages`
+and `delete:packages`.
+
+- Obsolete base tags removed: `nightly`, `latest`, `v5.80` and their `-amd64` /
+  `-arm64` variants, 9 versions per distro (18 total). OMD packages and
+  untagged versions were left untouched.
+- Base tag `base-2026.12.1` published for rocky and debian: `:2026.12.1`,
+  `:latest` and both architecture tags exist.
+- `publish.yml` dispatched with `master` and with `latest`; both succeeded.
+  OMD `:nightly` and `:latest` share one digest per distro; `:stable` is a
+  separate image.
+- amd64 inspected for all four OMD images: the revision label equals `c5c5ffb`,
+  OS is Rocky 10.3 / Debian 13, and the installed package matches the channel
+  (daily `5.81.20261201` for nightly, `5.80` for stable).
+- arm64 run on a Raspberry Pi (`aarch64`): base and OMD images, both distros.
+
+Not checked: the `org.opencontainers.image.version` label on the base images
+(the guard reads it on the next base release), and the amd64/arm64 index digests
+were not compared individually.
