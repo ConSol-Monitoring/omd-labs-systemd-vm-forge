@@ -1,4 +1,4 @@
-# Test build: every push to master / latest / v* (and every pull request)
+# Test build: every branch push and pull request
 # builds both distros on both architectures to verify that the OMD package
 # and this repository still compile into a working image. NOTHING is
 # published by this workflow - publishing happens via the OMD build
@@ -8,10 +8,7 @@ name: Test build (push)
 
 on:
   push:
-    branches:
-      - master
-      - latest
-      - 'v*'
+    branches: ['**']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -55,20 +52,15 @@ jobs:
       - name: Check out the repo
         uses: actions/checkout@v7
 
-      # branch -> OMD package version (install_omd.sh mapping):
-      # master -> master (daily/testing), latest -> latest (stable),
-      # v5.80  -> 5.80 (versioned stable; only even minors are stable)
+      # Branch and PR builds default to the daily package. Dispatch can
+      # explicitly select the stable or a versioned package.
       - name: Resolve OMD version
         id: resolve
         run: |
           if [ "$EVENT" = "workflow_dispatch" ] && [ -n "$INPUT_OMD" ]; then
             omd="$INPUT_OMD"
           else
-            case "$BRANCH" in
-              latest) omd=latest;;
-              v*)     omd=${BRANCH#v};;
-              *)      omd=master;;
-            esac
+            omd=master
           fi
           echo "omd=$omd" >> "$GITHUB_OUTPUT"
           echo "::notice title=Test build::building against OMD package version $omd (this workflow does not publish)"

@@ -44,7 +44,7 @@ set `CONTAINER_RUNTIME=docker` too. Docker has its own image store. The
 execution records cover Podman; Docker commands have not yet been run on our
 test host.
 
-Choose an image. `latest` follows stable OMD; use `nightly` to try the
+Choose an image. `stable` follows stable OMD; `latest` and `nightly` follow the
 current development build. Replace the final `rocky` with `debian` if you
 prefer Debian.
 
@@ -52,7 +52,7 @@ Browse the [published container images](https://github.com/ConSol-Monitoring/omd
 and select an image to see its available tags, architectures, and other metadata.
 
 ```bash
-IMAGE=ghcr.io/consol-monitoring/omd-labs-systemd-vm-forge/omd-labs-systemd-vm-rocky:latest
+IMAGE=ghcr.io/consol-monitoring/omd-labs-systemd-vm-forge/omd-labs-systemd-vm-rocky:stable
 podman pull "$IMAGE"
 podman run --name omd-demo --privileged --systemd=always -d \
   -p 127.0.0.1:8443:443 \
@@ -166,7 +166,7 @@ different OMD version is also an **OMD upgrade**: test it on a copy first.
 The bootstrap attempts migration if the site's old version is absent;
 that does not guarantee every upgrade or downgrade will work. For repeatable
 tests and replacements, retain the original image ID or pin its digest,
-since `latest` and `nightly` move.
+since `latest`, `nightly`, and `stable` move.
 
 ## Test your code
 
@@ -774,18 +774,41 @@ executed cases.
 ### Publication and verification
 
 Images are published to **GHCR** under
-`ghcr.io/consol-monitoring/omd-labs-systemd-vm-forge/`, using these names:
+`ghcr.io/consol-monitoring/omd-labs-systemd-vm-forge/`, using
 `omd-labs-systemd-vm-{rocky,debian}` and
-`omd-labs-systemd-vm-base-{rocky,debian}`. Published tags target amd64 and
-arm64. `latest` and `nightly` move; version tags such as `v5.80` are
-immutable. Architecture-specific tags use `-amd64` and `-arm64` suffixes.
+`omd-labs-systemd-vm-base-{rocky,debian}`. Each index covers amd64 and
+arm64; architecture artifacts have `-amd64` and `-arm64` suffixes.
 
-The [workflows](.github/workflows/) publish both image variants on OMD publication
-webhooks or release tags. The OMD image inherits the base from the same
-checkout/build, rather than pulling an independently published base.
-Refreshing a base tag later does not update existing full-image layers.
-Branch and pull-request builds check that images build; they do not run
-the runtime verification suite or gate publication on it.
+An operator publishes a base release by pushing a tag such as
+`base-2026.12.1`, typically roughly monthly or sooner when needed. The tag
+must have a four-digit year, two-digit month, and positive sequence. It
+publishes immutable base `:2026.12.1`; base `:latest` moves only to a
+numerically newer release. A failed or partial release requires manual
+registry resolution; existing release artifacts are never overwritten. If
+existing `:latest` metadata cannot identify its release, publication stops
+until an operator resolves it. Each build pulls the current upstream OS
+image, so rebuilding later from the same commit is not necessarily identical.
+
+For OMD images, the webhook or manual selector `master` installs the daily
+package and publishes `:nightly` and `:latest` from the same manifest. The
+selector `latest` installs the stable package and publishes `:stable`; the
+package selector is not the image tag. Both resolve and pin `master` before
+building. Versioned releases use the exact `v<version>` Git tag and publish
+only immutable `:v<version>` artifacts, preserving their original chassis.
+Existing complete releases are no-ops; partial releases require manual
+registry resolution, not an automatic resume.
+
+Base, daily, stable, and each versioned OMD release use independent queues.
+GitHub allows up to 100 pending runs in each queue and cancels additional
+requests. Inspect cancelled runs and dispatch them again. Running builds are
+not cancelled. Remove obsolete base tags during rollout only when retained
+artifacts can be preserved; record anything requiring manual resolution.
+
+The OMD image is built from the base stage in the same checkout; refreshing a
+published base does not change existing OMD images. Branch and pull-request
+builds do not publish or run the runtime verification suite.
+
+See the [publication rollout checklist](verify/publication-rollout.md) for live verification and registry cleanup.
 
 Runtime scenarios and [runner guidance](verify/README.md) live in [verify/](verify/),
 with executed results and limitations in [verify/results.md](verify/results.md). The documented

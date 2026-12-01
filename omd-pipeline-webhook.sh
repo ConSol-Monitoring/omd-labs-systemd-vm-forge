@@ -28,10 +28,10 @@
 #
 #     value            channel   package installed              image tag
 #     ---------------  --------  -----------------------------  -----------
-#     master           testing   omd-labs-edition-daily         :nightly
+#     master           testing   omd-labs-edition-daily         :nightly and :latest
 #                             (the CURRENT daily build, e.g.
 #                              omd-5.81.20261115-labs-edition)
-#     latest           stable    omd-labs-edition               :latest
+#     latest           stable    omd-labs-edition               :stable
 #                             (newest stable, e.g. 5.80)
 #     5.81  (v5.81)    stable    omd-5.81-labs-edition          :v5.81
 #
@@ -121,8 +121,8 @@ Options:
   -h, --help               this help
 
 omd_version mapping (full table in the file header):
-  master|testing|nightly|daily -> :nightly (testing/daily package)
-  latest|stable                -> :latest  (newest stable)
+  master|testing|nightly|daily -> :nightly and :latest (testing/daily package)
+  latest|stable                -> :stable  (newest stable)
   X.YY (e.g. 5.81)            -> :vX.YY   (versioned stable)
 
 Requires: bash, curl, openssl, python3
