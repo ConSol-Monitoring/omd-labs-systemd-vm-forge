@@ -60,3 +60,29 @@ or `:latest` is written. Recover with "Re-run failed jobs" on the same run (not
 a new tag push or a full re-run, which would stop at the partial-release guard).
 This is expected from GitHub's re-run semantics but has not been exercised
 live; confirm it the first time a base build fails.
+
+## Version-addressed publication rollout (pending live run)
+
+The OMD pipeline must send the exact package version, not a channel word, and
+may send `os`. Merge the workflows first, then dispatch `publish.yml` manually:
+
+1. `omd_version=<newest testing version, e.g. 5.81.20261202>`, `os` empty. Expect
+   for rocky and debian: `:5.81.20261202`, `:testing`, `:nightly`, `:latest` with
+   one digest; both architectures in the index; the label
+   `org.opencontainers.image.version` equals the version and
+   `org.opencontainers.image.revision` the head of `master` at run start.
+2. The same version again with `os=rocky`: `:testing` and its aliases move to a
+   new rocky image while `:5.81.20261202` keeps its first digest; debian is
+   unchanged.
+3. A stable `omd_version` such as `5.80`: `:5.80` and `:stable` share a digest,
+   `:testing` and its aliases are unchanged. Repeating it builds nothing.
+4. `omd_version=master`, `latest`, `nightly`, `testing`, `stable`, `v5.80` and an
+   invalid date must all fail before any build.
+5. Push a Git tag `v<version>` on a commit of `master` for an unused version and
+   confirm the image is tagged without the `v` and built from the tagged commit.
+6. Check `docker run --rm <image> cat /etc/os-release` and the installed
+   `omd-<version>-labs-edition` package per distribution and architecture.
+
+Not run yet: none of these dispatches has been executed; the GitHub workflow
+syntax of the new reusable workflow (including `queue: max` in the callers and
+`push-by-digest` outputs) is first exercised by step 1.
