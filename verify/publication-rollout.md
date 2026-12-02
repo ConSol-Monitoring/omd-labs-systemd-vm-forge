@@ -61,7 +61,7 @@ a new tag push or a full re-run, which would stop at the partial-release guard).
 This is expected from GitHub's re-run semantics but has not been exercised
 live; confirm it the first time a base build fails.
 
-## Version-addressed publication rollout (pending live run)
+## Version-addressed publication rollout
 
 The OMD pipeline must send the exact package version, not a channel word, and
 may send `os`. Merge the workflows first, then dispatch `publish.yml` manually:
@@ -83,6 +83,34 @@ may send `os`. Merge the workflows first, then dispatch `publish.yml` manually:
 6. Check `docker run --rm <image> cat /etc/os-release` and the installed
    `omd-<version>-labs-edition` package per distribution and architecture.
 
-Not run yet: none of these dispatches has been executed; the GitHub workflow
-syntax of the new reusable workflow (including `queue: max` in the callers and
-`push-by-digest` outputs) is first exercised by step 1.
+Results of the live run on 2026-12-02 (registry emptied beforehand):
+
+- Base release `base-2026.12.1` by tag: `:2026.12.1`, `:latest` and the
+  architecture tags for both distributions.
+- Step 5 (tag `v5.80` on the head of `master`): after adding the missing
+  `docker/setup-buildx-action` (the first run failed with "push-by-digest is
+  currently not implemented for docker driver"), `:5.80` and `:stable` share one
+  digest per distribution, no `:v5.80` exists, both architectures are in the
+  index and the label revision is the tagged commit.
+- Step 1, split by `os`: the webhook with `os=rocky` and then `os=debian` for
+  `5.81.20261202` wrote `:5.81.20261202`, `:testing`, `:nightly` and `:latest`
+  with one digest per distribution; `:stable` and `:5.80` stayed; each image's
+  revision is the head of `master` when its run started.
+- Steps 2 and 3 in effect: a repeated `publish.yml` dispatch of
+  `5.81.20261202` without `os` built both distributions in one run;
+  `:5.81.20261202` kept its first digest while `:testing`, `:nightly` and
+  `:latest` moved to the new one. Repeating the complete release `5.80`
+  through `release.yml` skipped build and manifest.
+- Queue: a `release.yml` run dispatched while a `publish.yml` run was active
+  stayed pending and ran afterwards.
+- Step 6: `omd-5.81.20261202-labs-edition` is installed in the amd64 image of
+  both distributions (`rpm -qa` on rocky, `dpkg -l` on debian) and the image
+  label equals the version.
+
+- Release source guard: pushing tag `v5.98` on a commit outside `master` failed
+  the `meta` job at "Check that the tag is on master" with "Tag v5.98 is not on
+  the master branch; refusing to publish"; `release` was skipped and no
+  `5.98` image exists. The tag was deleted afterwards.
+
+Not run live yet: step 4 (rejected selector words and invalid dates through the
+workflow; covered by unit tests) and the arm64 images on real hardware.
