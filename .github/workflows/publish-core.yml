@@ -1,0 +1,156 @@
+name: Publish OMD images (reusable)
+# Called by publish.yml (webhook, manual) and release.yml (Git tag). The caller
+# owns the trigger and the queue; this workflow validates the version, builds
+# the selected distributions for both architectures, and publishes the tags.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Exact OMD package version: X.YY (stable) or X.YY.YYYYMMDD (testing)'
+        type: string
+        required: true
+      os:
+        description: 'rocky, debian, or empty for both'
+        type: string
+        required: false
+        default: ''
+      ref:
+        description: 'Git ref to build: refs/heads/master or refs/tags/v<version>'
+        type: string
+        required: true
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      kind: ${{ steps.version.outputs.kind }}
+      commit: ${{ steps.commit.outputs.commit }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      build_os: ${{ steps.build.outputs.build_os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Validate version and distribution
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+          OS: ${{ inputs.os }}
+        run: bash .github/scripts/resolve-publication.sh
+      - name: Resolve source commit
+        id: commit
+        run: echo "commit=$(git rev-parse HEAD^{commit})" >> "$GITHUB_OUTPUT"
+      - name: Select distributions to build
+        id: build
+        env:
+          KIND: ${{ steps.version.outputs.kind }}
+          VERSION: ${{ steps.version.outputs.version }}
+          OS_LIST: ${{ steps.version.outputs.os_list }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$KIND" = stable ]; then
+            bash .github/scripts/release-state.sh
+          else
+            echo "build_os=$OS_LIST" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build matrix
+        id: matrix
+        env:
+          BUILD_OS: ${{ steps.build.outputs.build_os }}
+        run: |
+          set -euo pipefail
+          matrix=$(jq -c '[.[] as $os | ({runner: "ubuntu-24.04", arch: "amd64"}, {runner: "ubuntu-24.04-arm", arch: "arm64"}) + {os: $os}]' <<<"$BUILD_OS")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.build_os != '[]'
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v7
+        id: build
+        with:
+          context: .
+          file: Dockerfile.omd-labs-systemd-vm-${{ matrix.os }}
+          target: omd
+          pull: true
+          platforms: linux/${{ matrix.arch }}
+          sbom: false
+          provenance: false
+          build-args: |
+            OMD_VERSION=${{ needs.resolve.outputs.version }}
+            INSTALL_COMMON_RETRIES=3
+            BUILDKIT_MULTI_PLATFORM=0
+          labels: |
+            org.opencontainers.image.revision=${{ needs.resolve.outputs.commit }}
+            org.opencontainers.image.version=${{ needs.resolve.outputs.version }}
+            org.opencontainers.image.source=https://github.com/ConSol-Monitoring/omd-labs-systemd-vm-forge
+          outputs: type=image,name=ghcr.io/consol-monitoring/omd-labs-systemd-vm-forge/omd-labs-systemd-vm-${{ matrix.os }},push-by-digest=true,name-canonical=true,push=true
+      - name: Record image digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p digests
+          printf '%s\n' "$DIGEST" > digests/${{ matrix.os }}-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.os }}-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+  manifest:
+    needs: [resolve, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.resolve.outputs.build_os) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-${{ matrix.os }}-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish the multi-architecture index and its tags
+        env:
+          KIND: ${{ needs.resolve.outputs.kind }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          IMAGE: ghcr.io/consol-monitoring/omd-labs-systemd-vm-forge/omd-labs-systemd-vm-${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          tags=$(bash .github/scripts/publication-tags.sh)
+          sources=()
+          for f in digests/*; do sources+=("$IMAGE@$(cat "$f")"); done
+          [ "${#sources[@]}" -eq 2 ] || { echo "::error::Expected 2 architecture digests, found ${#sources[@]}"; exit 1; }
+          # one operation writes the version tag and the channel tags together
+          docker buildx imagetools create $tags "${sources[@]}"

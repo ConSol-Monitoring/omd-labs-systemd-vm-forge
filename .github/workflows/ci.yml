@@ -13,10 +13,10 @@ on:
   workflow_dispatch:
     inputs:
       omd_version:
-        description: 'OMD package version to build against: master (daily/testing), latest (stable), or e.g. 5.80 (versioned stable; even minors only)'
+        description: 'Exact OMD package version to build against, e.g. 5.80 or 5.81.20261126. Empty: the newest testing version in the labs.consol.de testing repository'
         type: string
         required: false
-        default: master
+        default: ''
       debug_enabled:
         type: boolean
         description: 'Run the build with tmate debugging enabled (https://github.com/marketplace/actions/debugging-with-tmate)'
@@ -52,15 +52,19 @@ jobs:
       - name: Check out the repo
         uses: actions/checkout@v7
 
-      # Branch and PR builds default to the daily package. Dispatch can
-      # explicitly select the stable or a versioned package.
+      # Branch and PR builds test the newest testing version the repository
+      # offers for this distribution and architecture. Dispatch can name an
+      # exact version instead.
       - name: Resolve OMD version
         id: resolve
+        env:
+          OS: ${{ matrix.os }}
+          ARCH: ${{ matrix.target.platform }}
         run: |
           if [ "$EVENT" = "workflow_dispatch" ] && [ -n "$INPUT_OMD" ]; then
             omd="$INPUT_OMD"
           else
-            omd=master
+            omd=$(bash .github/scripts/latest-testing-version.sh)
           fi
           echo "omd=$omd" >> "$GITHUB_OUTPUT"
           echo "::notice title=Test build::building against OMD package version $omd (this workflow does not publish)"
