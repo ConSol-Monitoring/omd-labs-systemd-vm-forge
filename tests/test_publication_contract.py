@@ -236,6 +236,52 @@ class BuilderContractTest(unittest.TestCase):
         self.assertLess(core.index('docker/setup-buildx-action'), core.index('docker/build-push-action'))
 
 
+class ReleaseSourceGuardTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        git = lambda cwd, *a: subprocess.run(['git', *a], cwd=cwd, check=True, capture_output=True, text=True,
+                                             env={**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t',
+                                                  'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'})
+        self.git = git
+        git(base, 'init', '-q', '-b', 'master', 'origin')
+        self.origin = base / 'origin'
+        git(self.origin, 'commit', '-q', '--allow-empty', '-m', 'on master')
+        git(self.origin, 'tag', 'v5.80')
+        git(self.origin, 'checkout', '-q', '-b', 'feature')
+        git(self.origin, 'commit', '-q', '--allow-empty', '-m', 'only on feature')
+        git(self.origin, 'tag', 'v5.82')
+        git(self.origin, 'checkout', '-q', 'master')
+        git(base, 'clone', '-q', str(self.origin), 'clone')
+        self.clone = base / 'clone'
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def guard(self, version):
+        env = {**os.environ, 'VERSION': version, 'GITHUB_OUTPUT': str(Path(self.tmp.name) / 'out')}
+        return subprocess.run(['bash', str(SCRIPTS / 'release-source-guard.sh')], cwd=self.clone, env=env,
+                              text=True, capture_output=True)
+
+    def test_tag_on_master_passes(self):
+        self.assertEqual(self.guard('5.80').returncode, 0)
+
+    def test_tag_only_on_another_branch_is_refused(self):
+        result = self.guard('5.82')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('not on the master branch', result.stderr)
+
+    def test_missing_tag_is_refused(self):
+        result = self.guard('5.90')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('does not exist', result.stderr)
+
+    def test_release_workflow_runs_the_guard_before_publishing(self):
+        meta = RELEASE.split('  release:')[0]
+        self.assertIn('fetch-depth: 0', meta)
+        self.assertIn('release-source-guard.sh', meta)
+
+
 class MatrixTest(unittest.TestCase):
     def test_matrix_follows_selected_distributions(self):
         line = next(l for l in CORE.splitlines() if "matrix=$(jq -c" in l)
