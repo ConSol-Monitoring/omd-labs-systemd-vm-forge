@@ -44,8 +44,9 @@ set `CONTAINER_RUNTIME=docker` too. Docker has its own image store. The
 execution records cover Podman; Docker commands have not yet been run on our
 test host.
 
-Choose an image. `stable` follows stable OMD; `latest` and `nightly` follow the
-current development build. Replace the final `rocky` with `debian` if you
+Choose an image. `stable` follows stable OMD; `testing` follows the current
+testing build, with `nightly` and `latest` as aliases of `testing`. A specific
+build has its own version tag, such as `5.80` or `5.81.20261126`. Replace the final `rocky` with `debian` if you
 prefer Debian.
 
 Browse the [published container images](https://github.com/ConSol-Monitoring/omd-labs-systemd-vm-forge/packages)
@@ -166,7 +167,7 @@ different OMD version is also an **OMD upgrade**: test it on a copy first.
 The bootstrap attempts migration if the site's old version is absent;
 that does not guarantee every upgrade or downgrade will work. For repeatable
 tests and replacements, retain the original image ID or pin its digest,
-since `latest`, `nightly`, and `stable` move.
+since `testing`, `nightly`, `latest`, and `stable` move.
 
 ## Test your code
 
@@ -195,7 +196,7 @@ exercises the OMD environment and permissions. No web port is needed for
 this command-line test. For a test that needs the UI, add a host mapping
 such as `-p 127.0.0.1:8445:443` when creating the container.
 
-Try the same test with the Debian image, a stable release, or a nightly
+Try the same test with the Debian image, a stable release, or a testing
 build. Create a separate container and data volume for each independent
 site. If your code requires extra packages, install them in a derived
 image so the test environment can be rebuilt.
@@ -522,20 +523,19 @@ builds the full OMD image:
 
 ```bash
 podman build -f Dockerfile.omd-labs-systemd-vm-rocky \
-  --build-arg OMD_VERSION=master \
+  --build-arg OMD_VERSION=5.81.20261126 \
   -t local/omd-labs-systemd-vm-rocky:my-build .
 podman build -f Dockerfile.omd-labs-systemd-vm-debian \
-  --build-arg OMD_VERSION=master \
+  --build-arg OMD_VERSION=5.81.20261126 \
   -t local/omd-labs-systemd-vm-debian:my-build .
 ```
 
 Use the Debian Dockerfile for Debian.
-`OMD_VERSION=master` (alias `nightly`) selects the daily/testing package; `latest` selects
-stable; a release such as `5.80` selects its versioned stable package; a
-dated daily such as `5.81.20261126` selects that daily build (the testing
-repository keeps only the most recent dailies).
-Only even minor versions are stable releases; odd minors are reached
-through the nightly track. The image tag itself does not choose a package.
+`OMD_VERSION` is the exact OMD package version and is required: a stable
+release such as `5.80`, or a testing build with its datestamp such as
+`5.81.20261126` (the testing repository keeps only the most recent builds).
+The installed package is `omd-<version>-labs-edition`. The image tag itself
+does not choose a package.
 
 Boot either image with a site to verify the build:
 
@@ -560,7 +560,7 @@ To build the base without OMD:
 
 ```bash
 podman build -f Dockerfile.omd-labs-systemd-vm-rocky --target base \
-  -t local/omd-labs-systemd-vm-base-rocky:nightly .
+  -t local/omd-labs-systemd-vm-base-rocky:testing .
 ```
 
 The Makefile wraps the same build and the documented start and stop:
@@ -575,9 +575,9 @@ make -f Makefile.omd-labs-systemd-vm-rocky stop RUNTIME=podman SITENAME=demo
 With Docker, use `RUNTIME=docker` (the Makefile default) in the same
 commands. `RUNTIME` only selects the tool: Podman and Docker build the same
 image from the same Dockerfile, but each keeps its own local image store, so
-build with the runtime you will run it with. `build` takes `OMD_VERSION`
-(default `master`). Make derives the local tag from the branch (`master` →
-`nightly`).
+build with the runtime you will run it with. `build` requires `OMD_VERSION`
+for the full image. Make derives the local tag from the branch (`master` →
+`testing`).
 `FLAVOR=base` selects the base build. `startvol` requires an existing
 absolute `VOLUME` directory and the matching `SITENAME`. Full-image Make
 runs default to `SITENAME=demo`, unlike direct runs, which default to no
@@ -606,14 +606,14 @@ normalization. A custom derived image based on the OMD-less image can use the
 same entry point instead of repeating those steps:
 
 ```dockerfile
-FROM local/omd-labs-systemd-vm-base-rocky:nightly
+FROM local/omd-labs-systemd-vm-base-rocky:testing
 COPY scripts/install_omd.sh /tmp/install_omd.sh
 RUN chmod +x /tmp/install_omd.sh \
-    && /tmp/install_omd.sh rocky latest
+    && /tmp/install_omd.sh rocky 5.81.20261126
 ```
 
 For Debian, use the Debian base image and pass `debian` as the installer's
-first argument. Pass `master`, `latest`, or a version such as `5.80` as the
+first argument. Pass the exact package version, such as `5.80` or `5.81.20261126`, as the
 second argument. The installer sets up the package and unit links at build
 time; do not add a duplicate normalization command.
 
@@ -773,6 +773,62 @@ executed cases.
 
 ### Publication and verification
 
+#### How images are published
+
+Each image is a rocky and a debian pair, built for amd64 and arm64. `master`
+is the only branch. An OMD image is named by the exact package version it
+contains: `X.YY` (stable) or `X.YY.YYYYMMDD` (testing, with the datestamp).
+
+**Triggers and workflows**
+
+```mermaid
+flowchart LR
+    push["push branch / pull request"] --> ci["ci.yml"]
+    manual_ci["manual run"] --> ci
+    ci --> nothing["nothing published<br/>(test build only)"]
+
+    basetag["push tag base-YYYY.MM.N"] --> base["base-release.yml"]
+    base --> baseimg["BASE image"]
+
+    webhook["OMD pipeline webhook<br/>omd_version, optional os"] --> publish["publish.yml"]
+    manual_pub["manual run<br/>omd_version, optional os"] --> publish
+    publish --> omdimg["OMD image<br/>built from the head of master"]
+
+    reltag["push tag vX.YY or vX.YY.YYYYMMDD<br/>on a commit of master"] --> release["release.yml"]
+    manual_rel["manual run, version without v"] --> release
+    release --> relimg["OMD image<br/>built from the tagged commit"]
+```
+
+**How an image is built**
+
+```mermaid
+flowchart TB
+    os["Upstream OS image<br/>(always pulled fresh)"] --> basestage
+    commit["git commit<br/>(head of master or the tagged commit)"] --> basestage
+    basestage["Dockerfile stage 'base'<br/>OS + systemd + tools"] --> baseimg["BASE image<br/>:2026.12.1<br/>:latest (only if newest)"]
+    basestage -- "same checkout,<br/>not the published base" --> omdstage
+    pkg["OMD package version<br/>5.80 or 5.81.20261126"] --> omdstage
+    omdstage["Dockerfile stage 'omd'<br/>base + omd-version-labs-edition"] --> omdimg["OMD image<br/>(tags: next diagram)"]
+```
+
+Every image is built once per architecture and distribution, then the two
+architectures are joined into one multi-architecture tag.
+
+**Which tags an OMD image gets**
+
+```mermaid
+flowchart LR
+    t1["push tag base-2026.12.1"] --> c1["commit of the tag"] --> b1[":2026.12.1"]
+    c1 --> b2[":latest<br/>only if this release is newer"]
+
+    v1["omd_version 5.81.20261126<br/>(testing)"] --> tt[":5.81.20261126 (write-once)"]
+    v1 --> tn[":testing<br/>aliases :nightly and :latest"]
+    v2["omd_version 5.80<br/>(stable)"] --> ts[":5.80 (never rewritten)"]
+    v2 --> tst[":stable"]
+    v3["push tag v5.80 or v5.81.20261126<br/>on a commit of master"] -- "same tags as omd_version,<br/>built from the tagged commit" --> v1
+    v3 -- "same tags as omd_version,<br/>built from the tagged commit" --> v2
+```
+
 Images are published to **GHCR** under
 `ghcr.io/consol-monitoring/omd-labs-systemd-vm-forge/`, using
 `omd-labs-systemd-vm-{rocky,debian}` and
@@ -787,7 +843,7 @@ numerically newer release. Existing release artifacts are never overwritten.
 The dated indexes and `:latest` are written only after all four builds
 (both distros, both architectures) succeed, so one failed build holds back
 both distros. To recover, use "Re-run failed jobs" on that same workflow run:
-it rebuilds only the failed architecture from the pinned commit and then
+it rebuilds only the failed architecture from the same commit and then
 publishes the indexes. Pushing the tag again, or re-running the whole run,
 finds the already pushed architecture tags and stops as a partial release,
 which needs manual registry resolution. If
@@ -795,20 +851,29 @@ existing `:latest` metadata cannot identify its release, publication stops
 until an operator resolves it. Each build pulls the current upstream OS
 image, so rebuilding later from the same commit is not necessarily identical.
 
-For OMD images, the webhook or manual selector `master` installs the daily
-package and publishes `:nightly` and `:latest` from the same manifest. The
-selector `latest` installs the stable package and publishes `:stable`; the
-package selector is not the image tag. Both resolve and pin `master` before
-building. Versioned releases use the exact `v<version>` Git tag and publish
-only immutable `:v<version>` artifacts, preserving their original chassis.
-Existing complete releases are no-ops; partial releases require manual
-registry resolution, not an automatic resume.
+For OMD images the OMD build pipeline calls the webhook with the exact package
+version it just published, for example `5.81.20261126` (testing) or `5.80`
+(stable), and optionally `os` (`rocky` or `debian`; empty builds both). That
+string selects the package to install and names the image. A testing version
+publishes `:5.81.20261126`, `:testing` and its aliases `:nightly` and
+`:latest`; a stable version publishes `:5.80` and `:stable`. The channel tags
+follow every build of their kind, whatever its version. A testing version tag
+is written once: building the same version again moves `:testing` and its
+aliases but keeps the dated tag. Channel words such as `master`, `latest`,
+`nightly`, `testing` or `stable`, and a leading `v`, are rejected as versions.
+A webhook or manual run builds from the head of the `master` branch when the
+run starts. A Git tag `v<version>` on a commit of `master` (for example
+`v5.80`) builds that version from the tagged commit, with the tag without the
+`v` as image tag. The first publication of a version wins: a release that
+already exists completely is not rebuilt and changes nothing, and a
+partial one (an architecture tag without an index, or an index lacking an
+architecture) fails closed and needs manual registry resolution.
 
-Base, daily, stable, and each versioned OMD release use independent queues.
-GitHub allows up to 100 pending runs in each queue and cancels additional
+All OMD publications share one queue, separate from the base queue.
+GitHub allows up to 100 pending runs in the queue and cancels additional
 requests. Inspect cancelled runs and dispatch them again. Running builds are
-not cancelled. Remove obsolete base tags during rollout only when retained
-artifacts can be preserved; record anything requiring manual resolution.
+not cancelled. Record anything requiring manual resolution in the rollout
+checklist.
 
 The OMD image is built from the base stage in the same checkout; refreshing a
 published base does not change existing OMD images. Branch and pull-request
