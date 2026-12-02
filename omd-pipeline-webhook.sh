@@ -23,26 +23,26 @@
 #                 `on: repository_dispatch: types:` (a dispatch to a repo with
 #                 no listener on the DEFAULT branch is dropped).
 #
-#   omd_version : which OMD package/channel to build. It is mapped by the image
-#                 repo's scripts/install_omd.sh:
+#   omd_version : the EXACT OMD package version that was just published. It
+#                 selects the package installed in the image
+#                 (omd-<version>-labs-edition) and names the image tag.
 #
-#     value            channel   package installed              image tag
-#     ---------------  --------  -----------------------------  -----------
-#     master           testing   omd-labs-edition-daily         :nightly and :latest
-#                             (the CURRENT daily build, e.g.
-#                              omd-5.81.20261115-labs-edition)
-#     latest           stable    omd-labs-edition               :stable
-#                             (newest stable, e.g. 5.80)
-#     5.81  (v5.81)    stable    omd-5.81-labs-edition          :v5.81
+#     value            repository  image tags written
+#     ---------------  ----------  ------------------------------------------
+#     5.81.20261126    testing     :5.81.20261126 (write-once), :testing,
+#                                  and its aliases :nightly and :latest
+#     5.80             stable      :5.80 and :stable
 #
-#     Friendly aliases accepted by THIS script (translated before posting):
-#       stable | latest          -> latest
-#       testing|nightly|master|daily -> master
-#       v5.81 / 5.81            -> 5.81
+#     Only these two shapes are accepted: X.YY and X.YY.YYYYMMDD (digits and
+#     dots, a real calendar date). Channel words (master, latest, nightly,
+#     testing, stable) and a leading v are rejected: the version string the
+#     build pipeline already knows is the contract. The image is built from
+#     the commit at the head of the master branch when the run starts.
 #
-#     NOTE: a specific date-stamped daily (e.g. 5.81.20261115) is NOT a
-#     separate omd_version — it is exactly what the `master`/testing channel
-#     resolves to at build time. To build "today's nightly", send master.
+#   os          : optional, rocky or debian. Empty builds both distributions;
+#                 otherwise only the named one is built and its tags change.
+#                 Body then: "client_payload": { "omd_version": "<value>",
+#                                                "os": "<rocky|debian>" }
 #
 #   HTTP 204   : the event was ACCEPTED. This is NOT a build-success signal —
 #                the actual build/publish result shows up in the Actions run
@@ -60,24 +60,24 @@
 # --------------------------------------------------------------------------
 # USAGE
 # --------------------------------------------------------------------------
-#   # build today's nightly (testing/daily):
+#   # publish the testing build that was just produced, both distributions:
 #   OMD_WEBHOOK_APP_ID=5772253 OMD_WEBHOOK_APP_PEM=/path/key.pem \
-#     ./omd-pipeline-webhook.sh --omd-version testing
+#     ./omd-pipeline-webhook.sh --omd-version 5.81.20261126
 #
-#   # build the newest stable:
+#   # only the rocky image:
 #   ./omd-pipeline-webhook.sh --app-id 5772253 --pem /path/key.pem \
-#     --omd-version stable
+#     --omd-version 5.81.20261126 --os rocky
 #
-#   # build a specific versioned stable release:
+#   # publish a stable release:
 #   ./omd-pipeline-webhook.sh --app-id 5772253 --pem /path/key.pem \
-#     --omd-version 5.81
+#     --omd-version 5.80
 #
 #   # verify credentials without posting (mints JWT + token, stops):
 #   ./omd-pipeline-webhook.sh --app-id 5772253 --pem /path/key.pem --check
 #
 #   # show what would be sent, without any API calls:
 #   ./omd-pipeline-webhook.sh --app-id 5772253 --pem /path/key.pem \
-#     --omd-version 5.81 --dry-run
+#     --omd-version 5.80 --dry-run
 #
 # Requires: bash, curl, openssl, python3
 #
@@ -91,6 +91,7 @@ APP_ID="${OMD_WEBHOOK_APP_ID:-}"
 APP_PEM="${OMD_WEBHOOK_APP_PEM:-}"
 INSTALL_ID="${OMD_WEBHOOK_INSTALLATION_ID:-}"
 OMD_VERSION="${OMD_WEBHOOK_OMD_VERSION:-}"
+OMD_OS="${OMD_WEBHOOK_OS:-}"
 
 CHECK=0
 DRY_RUN=0
@@ -112,18 +113,19 @@ Credentials (org-owned GitHub App, NOT a personal token):
   --installation-id <id>   (optional; auto-discovered if omitted)
 
 Options:
-  --omd-version <value>    master|latest|testing|stable|nightly|daily|X.YY
-                           (or env OMD_WEBHOOK_OMD_VERSION)
+  --omd-version <value>    exact package version: X.YY (stable) or X.YY.YYYYMMDD
+                           (testing)   (or env OMD_WEBHOOK_OMD_VERSION)
+  --os <rocky|debian>      build only this distribution (default: both)
+                           (or env OMD_WEBHOOK_OS)
   --repo <owner/name>      target repo (default ConSol-Monitoring/omd-labs-systemd-vm-forge)
   --event-type <type>      (default omd-published)
   --check                  verify credentials (JWT + installation + token) and stop
   --dry-run                print the plan + payload, no API calls
   -h, --help               this help
 
-omd_version mapping (full table in the file header):
-  master|testing|nightly|daily -> :nightly and :latest (testing/daily package)
-  latest|stable                -> :stable  (newest stable)
-  X.YY (e.g. 5.81)            -> :vX.YY   (versioned stable)
+omd_version (full table in the file header):
+  X.YY.YYYYMMDD (e.g. 5.81.20261126) -> :<version>, :testing, :nightly, :latest
+  X.YY          (e.g. 5.80)          -> :<version>, :stable
 
 Requires: bash, curl, openssl, python3
 EOF
@@ -135,6 +137,7 @@ while [ $# -gt 0 ]; do
     --app-id)            APP_ID="$2"; shift 2;;
     --pem)               APP_PEM="$2"; shift 2;;
     --omd-version)       OMD_VERSION="$2"; shift 2;;
+    --os)                OMD_OS="$2"; shift 2;;
     --installation-id)   INSTALL_ID="$2"; shift 2;;
     --repo)              REPO="$2"; shift 2;;
     --event-type)        EVENT_TYPE="$2"; shift 2;;
@@ -159,29 +162,21 @@ fi
 # sanity: must be a private key
 grep -q 'PRIVATE KEY' "$PEM_FILE" || { echo "ERROR: '$APP_PEM' does not look like a private-key PEM" >&2; exit 2; }
 
-# ---------- map friendly omd_version -> canonical -------------------------
-if [ -n "$OMD_VERSION" ]; then
-  case "$OMD_VERSION" in
-    stable|latest)                 OMD_VERSION="latest" ;;
-    testing|nightly|master|daily)  OMD_VERSION="master" ;;
-    v[0-9]*)                       OMD_VERSION="${OMD_VERSION#v}" ;;
-    [0-9]*) : ;;                                    # a bare version like 5.81
-    *) echo "WARNING: omd_version '$OMD_VERSION' is not a recognized channel (master/latest) or a version (X.YY); sending as-is." >&2;;
+# ---------- validate omd_version and os ------------------------------------
+# --check is a pure credentials path and needs neither.
+if [ "$CHECK" = 0 ]; then
+  [ -n "$OMD_VERSION" ] || { echo "ERROR: OMD_VERSION missing (env OMD_WEBHOOK_OMD_VERSION or --omd-version). Expected the exact package version: X.YY or X.YY.YYYYMMDD (not required with --check)" >&2; exit 2; }
+  if [[ ! "$OMD_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]{8})?$ ]]; then
+    echo "ERROR: omd_version '$OMD_VERSION' is invalid: send the exact package version, X.YY (stable) or X.YY.YYYYMMDD (testing); channel words and a leading v are not accepted." >&2
+    exit 2
+  fi
+  case "$OMD_OS" in
+    ''|rocky|debian) ;;
+    *) echo "ERROR: os '$OMD_OS' is invalid: expected rocky, debian or empty (both)." >&2; exit 2;;
   esac
 fi
-# the version is REQUIRED for a dispatch and for --dry-run (which displays
-# the payload); --check is a pure credentials path and needs none.
-if [ "$CHECK" = 0 ]; then
-  [ -n "$OMD_VERSION" ] || { echo "ERROR: OMD_VERSION missing (env OMD_WEBHOOK_OMD_VERSION or --omd-version). Expected: master|latest|testing|stable|nightly|daily|X.YY (not required with --check)" >&2; exit 2; }
-fi
-# a date-stamped daily (X.YY.ZZZ) is NOT an addressable version: the testing/
-# daily channel is addressed with omd_version=master (which installs the
-# CURRENT daily build). Reject it locally with guidance instead of letting
-# the workflow's validator fail later.
-if [[ "$OMD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "ERROR: '$OMD_VERSION' looks like a date-stamped daily (X.YY.ZZZ). Those are NOT addressable versions: build today's nightly with omd_version=master (testing channel, installs the current daily), or address a pinned stable with a bare X.YY (even minor)." >&2
-  exit 2
-fi
+
+PAYLOAD="{\"event_type\":\"$EVENT_TYPE\",\"client_payload\":{\"omd_version\":\"$OMD_VERSION\"${OMD_OS:+,\"os\":\"$OMD_OS\"}}}"
 
 # ---------- dry-run: print the plan, make no API calls ---------------------
 # (--check is handled after the credential steps below; when both flags are
@@ -192,9 +187,10 @@ if [ "$DRY_RUN" = 1 ] && [ "$CHECK" = 0 ]; then
   echo "  endpoint     : POST $API/repos/$REPO/dispatches"
   echo "  event_type   : $EVENT_TYPE"
   echo "  omd_version  : $OMD_VERSION"
+  echo "  os           : ${OMD_OS:-<both>}"
   echo "  app id       : $APP_ID"
   echo "  installation : ${INSTALL_ID:-<auto-discover>}"
-  echo "  payload      : {\"event_type\":\"$EVENT_TYPE\",\"client_payload\":{\"omd_version\":\"$OMD_VERSION\"}}"
+  echo "  payload      : $PAYLOAD"
   exit 0
 fi
 
@@ -235,7 +231,6 @@ if [ "$CHECK" = 1 ]; then
 fi
 
 # ---------- 4) post the repository_dispatch -------------------------------
-PAYLOAD="{\"event_type\":\"$EVENT_TYPE\",\"client_payload\":{\"omd_version\":\"$OMD_VERSION\"}}"
 RESP_FILE="$(mktemp)"; TMP_FILES+=("$RESP_FILE")
 HTTP_CODE="$(curl -s -o "$RESP_FILE" -w '%{http_code}' -X POST \
   -H "Authorization: Bearer $TOKEN" \
