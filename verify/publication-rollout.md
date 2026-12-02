@@ -52,3 +52,11 @@ and `delete:packages`.
 Not checked: the `org.opencontainers.image.version` label on the base images
 (the guard reads it on the next base release), and the amd64/arm64 index digests
 were not compared individually.
+
+## Base release recovery
+
+A failed base build skips the manifest job for both distros, so no dated index
+or `:latest` is written. Recover with "Re-run failed jobs" on the same run (not
+a new tag push or a full re-run, which would stop at the partial-release guard).
+This is expected from GitHub's re-run semantics but has not been exercised
+live; confirm it the first time a base build fails.

@@ -783,8 +783,14 @@ An operator publishes a base release by pushing a tag such as
 `base-2026.12.1`, typically roughly monthly or sooner when needed. The tag
 must have a four-digit year, two-digit month, and positive sequence. It
 publishes immutable base `:2026.12.1`; base `:latest` moves only to a
-numerically newer release. A failed or partial release requires manual
-registry resolution; existing release artifacts are never overwritten. If
+numerically newer release. Existing release artifacts are never overwritten.
+The dated indexes and `:latest` are written only after all four builds
+(both distros, both architectures) succeed, so one failed build holds back
+both distros. To recover, use "Re-run failed jobs" on that same workflow run:
+it rebuilds only the failed architecture from the pinned commit and then
+publishes the indexes. Pushing the tag again, or re-running the whole run,
+finds the already pushed architecture tags and stops as a partial release,
+which needs manual registry resolution. If
 existing `:latest` metadata cannot identify its release, publication stops
 until an operator resolves it. Each build pulls the current upstream OS
 image, so rebuilding later from the same commit is not necessarily identical.
