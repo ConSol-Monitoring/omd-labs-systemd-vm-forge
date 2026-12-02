@@ -18,7 +18,7 @@ S9_SCENARIOS=s1 bash verify/run.sh s9 rocky harness-foundation
 Replace `harness-foundation` with the tag under test. The runner selects
 `local/omd-labs-systemd-vm-<distro>:<tag>`; base scenarios also require the matching
 `local/omd-labs-systemd-vm-base-<distro>:<tag>`. With no tag, the current branch is
-used (`master` maps to `nightly`).
+used (`master` maps to `testing`).
 
 S9 defaults to S1–S8 (including S3b) on both distros. Its distro argument names the
 request; it always runs both Rocky and Debian. Either child's failure fails parity.

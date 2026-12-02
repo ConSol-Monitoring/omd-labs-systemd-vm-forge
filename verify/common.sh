@@ -53,7 +53,7 @@ readonly EXIT_KILL=137          # SIGKILL after stop timeout - the only stop-fai
 v_tag() {
     local branch
     branch=$(git rev-parse --abbrev-ref HEAD)
-    [ "$branch" = "master" ] && echo nightly || echo "$branch"
+    [ "$branch" = "master" ] && echo testing || echo "$branch"
 }
 
 v_image() { # v_image <distro> [tag]  - the OMD-preinstalled image

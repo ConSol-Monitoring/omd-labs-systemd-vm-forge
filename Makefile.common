@@ -1,6 +1,6 @@
 # Local image builds and the documented start/stop invocation.
 # Image name: local/omd-labs-systemd-vm[-base]-<distro>:<branch>, with
-# master tagged as nightly. Build from Dockerfile.omd-labs-systemd-vm-<distro>.
+# the master branch tagged as testing. Build from Dockerfile.omd-labs-systemd-vm-<distro>.
 #
 # FLAVOR selects the image target:
 #   omd   (default) - the OMD-preinstalled image (Dockerfile's final/`omd`
@@ -33,8 +33,8 @@ ifeq ($(FLAVOR),base)
 else
     REPO = local/omd-labs-systemd-vm-$(DISTRO)
 endif
-# tag = the git branch, but master = nightly
-TAG  = $(shell git rev-parse --abbrev-ref HEAD | sed 's/master/nightly/')
+# tag = the git branch, but the master branch is tagged testing
+TAG  = $(shell git rev-parse --abbrev-ref HEAD | sed 's/^master$$/testing/')
 # the final image name
 IMAGE=$(REPO):$(TAG)
 
@@ -71,12 +71,14 @@ endif
 # Overridable: make ... SELABEL=
 SELABEL ?= $(shell getenforce 2>/dev/null | grep -qx Enforcing && printf ':z')
 
-# OMD package channel for `make build`: master (daily, alias nightly), latest (stable) or X.YY
-OMD_VERSION ?= master
+# Exact OMD package version for `make build` (omd flavor): X.YY (stable) or
+# X.YY.YYYYMMDD (testing), for example OMD_VERSION=5.81.20261126
+OMD_VERSION ?=
 
 .PHONY: build start startvol stop echo
 
 build:
+	@test "$(FLAVOR)" = base || test -n "$(OMD_VERSION)" || { echo "OMD_VERSION is required: X.YY (stable) or X.YY.YYYYMMDD (testing)" >&2; exit 1; }
 	$(RUNTIME) build -f Dockerfile.omd-labs-systemd-vm-$(DISTRO) --target $(FLAVOR) \
 	--build-arg OMD_VERSION=$(OMD_VERSION) -t $(IMAGE) .
 

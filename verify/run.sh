@@ -4,7 +4,7 @@
 # Usage: verify/run.sh <scenario> [distro] [tag]
 #   scenario: s1 s2 s3 s3b s4 s5 s6 s7 s8 s9 s10 s11a s11b s12
 #   distro:   rocky (default) | debian
-#   tag:      image tag (default: branch-derived, master -> nightly)
+#   tag:      image tag (default: branch-derived, master -> testing)
 #
 # Rules:
 #   - one scenario per invocation; scenario runs are never concurrent
@@ -19,7 +19,7 @@ DISTRO=${2:-rocky}
 # 4 (s6 d/f/g, ...). The old form silently dropped the explicitly supplied tag
 # whenever a 4th argument was present (run.sh s6 rocky candidate g verified
 # the branch-default image, not candidate).
-TAG=${3:-$(git rev-parse --abbrev-ref HEAD | sed 's/^master$/nightly/')}
+TAG=${3:-$(git rev-parse --abbrev-ref HEAD | sed 's/^master$/testing/')}
 
 case $DISTRO in
     rocky)  SLOT=0; EDGE_UNIT=httpd;  CRON_UNIT=crond;  SSH_UNIT=sshd;;

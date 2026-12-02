@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # $1 = OS
-# $2 = OMD version: master (daily; alias nightly), latest (stable), a release
-#      like 5.80, or a dated daily like 5.81.20261126
+# $2 = exact OMD package version: X.YY (stable release) or X.YY.YYYYMMDD
+#      (testing build). The package installed is omd-<version>-labs-edition.
 
 # script must fail on errors, otherwise build would just continue and result in a broken image
 set -e
@@ -9,11 +9,10 @@ set -x
 
 function main() {
   VERSION=$2
-  case $VERSION in
-    nightly) VERSION=master;;
-    master|latest|[0-9]*.[0-9]*) ;;
-    *) { echo "OMD_VERSION '$VERSION' is invalid: use master (alias nightly), latest, a release like 5.80, or a dated daily like 5.81.20261126 (only the most recent dailies stay in the repository)" >&2; exit 1; };;
-  esac
+  if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]{8})?$ ]]; then
+    echo "OMD_VERSION '$VERSION' is invalid: use the exact package version, X.YY (stable) or X.YY.YYYYMMDD (testing)" >&2
+    exit 1
+  fi
 
   case $1 in
     rocky)  install_omd_rocky  $VERSION;;
@@ -28,17 +27,7 @@ function main() {
 }
 
 function pkgName() {
-  case $1 in
-    "master")
-      echo "omd-labs-edition-daily"
-      ;;
-    "latest")
-      echo "omd-labs-edition"
-      ;;
-    *)
-      echo "omd-${1}-labs-edition"
-      ;;
-  esac
+  echo "omd-${1}-labs-edition"
 }
 
 function normalize_omd_units() {
