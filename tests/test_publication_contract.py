@@ -6,6 +6,7 @@ import unittest
 
 PUBLISH = Path('.github/workflows/publish.yml').read_text()
 RELEASE = Path('.github/workflows/release.yml').read_text()
+BASE = Path('.github/workflows/base-release.yml').read_text()
 
 
 def script(workflow, step):
@@ -85,6 +86,51 @@ if [ "$n" -le "$PRESENT" ]; then printf 200; else printf 404; fi'''
         self.assertNotIn('latest', RELEASE.replace('latest_', ''))
         self.assertIn('omd-labs-release-v{0}', PUBLISH)
         self.assertIn('omd-labs-release-{0}', RELEASE)
+
+    def test_base_tag_validation(self):
+        body = script(BASE, 'Validate tag and pin revision')
+        for tag in ('base-2026.12.1', 'base-2026.01.10', 'base-2027.12.123'):
+            result, output = self.run_step(body, {'TAG': tag}, {'git': 'echo abc123'})
+            self.assertEqual(result.returncode, 0, tag + result.stderr)
+            self.assertIn('release=' + tag[5:], output)
+            self.assertIn('commit=abc123', output)
+        for tag in ('base-2026.13.1', 'base-2026.00.1', 'base-2026.12.0', 'base-2026.12', 'base-0000.01.1',
+                    'base-2026.1.1', 'base-26.12.1', 'base-2026.12.1-rc1', 'v2026.12.1', 'base-', ''):
+            result, output = self.run_step(body, {'TAG': tag}, {'git': 'echo abc123'})
+            self.assertNotEqual(result.returncode, 0, tag)
+            self.assertIn('Invalid base tag', result.stdout)
+            self.assertNotIn('release=', output)
+
+    def group(self, workflow, **ctx):
+        # Evaluate the workflow's concurrency group expression the way GitHub
+        # does: && / || return their operands, format() fills {0}, {1}.
+        expr = workflow.split('  group: ${{ ', 1)[1].split(' }}\n', 1)[0]
+        expr = expr.replace('github.event.client_payload.omd_version', 'payload_version')
+        expr = expr.replace('github.event_name', 'event_name').replace('github.ref_name', 'ref_name')
+        expr = expr.replace('inputs.omd_version', 'omd_input').replace('inputs.version', 'version_input')
+        expr = expr.replace('&&', ' and ').replace('||', ' or ')
+        env = {'omd_input': '', 'payload_version': '', 'event_name': '', 'ref_name': '', 'version_input': ''}
+        env.update(ctx)
+        env['format'] = lambda fmt, *args: fmt.format(*args)
+        return eval(expr, {'__builtins__': {}}, env)
+
+    def test_concurrency_groups(self):
+        pub = {s: self.group(PUBLISH, omd_input=s) for s in ('master', 'latest', '5.80', '5.82')}
+        self.assertEqual(pub, {'master': 'omd-labs-daily', 'latest': 'omd-labs-stable',
+                               '5.80': 'omd-labs-release-v5.80', '5.82': 'omd-labs-release-v5.82'})
+        # A repository_dispatch payload selects the same group as a manual dispatch.
+        self.assertEqual(self.group(PUBLISH, payload_version='master'), 'omd-labs-daily')
+        # Both release entry points for one version share a queue.
+        pushed = self.group(RELEASE, event_name='push', ref_name='v5.80')
+        manual = self.group(RELEASE, event_name='workflow_dispatch', version_input='5.80')
+        self.assertEqual(pushed, manual)
+        self.assertEqual(pushed, pub['5.80'])
+        # Base has its own literal group, distinct from every OMD group.
+        self.assertIn('group: omd-labs-base-publication', BASE)
+        self.assertNotIn('omd-labs-base-publication', set(pub.values()))
+        for workflow in (BASE, PUBLISH, RELEASE):
+            self.assertIn('queue: max', workflow)
+            self.assertIn('cancel-in-progress: false', workflow)
 
 
 if __name__ == '__main__':
