@@ -86,6 +86,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      # push-by-digest needs a docker-container builder; the runner's default
+      # docker driver refuses it.
+      - uses: docker/setup-buildx-action@v4.4.1
       - uses: docker/build-push-action@v7
         id: build
         with:

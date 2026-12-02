@@ -229,6 +229,13 @@ class LatestTestingVersionTest(unittest.TestCase):
         self.assertNotIn('omd=master', ci)
 
 
+class BuilderContractTest(unittest.TestCase):
+    def test_digest_push_has_a_container_builder(self):
+        core = (WORKFLOWS / 'publish-core.yml').read_text()
+        self.assertIn('push-by-digest=true', core)
+        self.assertLess(core.index('docker/setup-buildx-action'), core.index('docker/build-push-action'))
+
+
 class MatrixTest(unittest.TestCase):
     def test_matrix_follows_selected_distributions(self):
         line = next(l for l in CORE.splitlines() if "matrix=$(jq -c" in l)
