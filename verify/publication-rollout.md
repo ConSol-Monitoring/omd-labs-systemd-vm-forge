@@ -112,5 +112,10 @@ Results of the live run on 2026-12-02 (registry emptied beforehand):
   the master branch; refusing to publish"; `release` was skipped and no
   `5.98` image exists. The tag was deleted afterwards.
 
+- arm64 on a Raspberry Pi (podman 5.4.2): `:testing` of both distributions
+  pulls the arm64 child, `uname -m` is `aarch64`,
+  `omd-5.81.20261202-labs-edition` is installed for arm64, and the labels give
+  version `5.81.20261202`, revision `692223f`.
+
 Not run live yet: step 4 (rejected selector words and invalid dates through the
-workflow; covered by unit tests) and the arm64 images on real hardware.
+workflow; covered by unit tests).
