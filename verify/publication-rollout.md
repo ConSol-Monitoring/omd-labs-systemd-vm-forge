@@ -119,3 +119,73 @@ Results of the live run on 2026-12-02 (registry emptied beforehand):
 
 Not run live yet: step 4 (rejected selector words and invalid dates through the
 workflow; covered by unit tests).
+
+## Registry cleanup rollout
+
+1. Dispatch `registry-cleanup.yml` without `delete`. Both jobs must succeed;
+   review the candidates and the protected versions in the run summary.
+2. Dispatch it while a publication runs: the job of that family stays pending
+   until the publication ends.
+3. When candidates are eligible, record the tags (below), pull them all (below),
+   then dispatch with `delete=true`. The deleted versions must be the reviewed
+   ones.
+4. Record and pull again. Both records must be identical and every pull must
+   succeed. A second `delete=true` run must succeed.
+5. In the GitHub web UI restore one deleted index and its two images (package
+   settings, "View and manage all versions", "Deleted", "Restore") and pull the
+   index by digest for both architectures.
+6. Add the weekly schedule. GitHub disables schedules in public repositories
+   after 60 days without repository activity; re-enable the workflow in the
+   Actions tab.
+
+Record every tag with its digest and child digests (anonymous, read-only):
+
+```bash
+(
+  root=consol-monitoring/omd-labs-systemd-vm-forge
+  accept='application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json'
+  for p in rocky debian base-rocky base-debian; do
+    repo=$root/omd-labs-systemd-vm-$p
+    token=$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull" | jq -er .token) || { echo "FAIL token $p"; continue; }
+    tags=$(curl -fsS -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/tags/list?n=1000" | jq -er '.tags[]' | sort) || { echo "FAIL tags $p"; continue; }
+    for t in $tags; do
+      body=$(mktemp)
+      if curl -fsS -o "$body" -H "Authorization: Bearer $token" -H "Accept: $accept" "https://ghcr.io/v2/$repo/manifests/$t"; then
+        echo "$p:$t sha256:$(sha256sum "$body" | cut -d' ' -f1) $(jq -r '[.manifests[]? | "\(.platform.architecture)=\(.digest)"] | join(" ")' "$body")"
+      else
+        echo "FAIL $p:$t"
+      fi
+      rm -f "$body"
+    done
+  done
+)
+```
+
+Pull every tag for its architectures into empty temporary Podman storage; the
+last line must be `failed=0`:
+
+```bash
+(
+  root=consol-monitoring/omd-labs-systemd-vm-forge
+  store=$(mktemp -d /var/tmp/pull.XXXXXX) || exit
+  failed=0
+  for p in rocky debian base-rocky base-debian; do
+    repo=$root/omd-labs-systemd-vm-$p
+    tags=$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull" | jq -er .token |
+      { read -r token; curl -fsS -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/tags/list?n=1000"; } |
+      jq -er '.tags[]') || { echo "FAIL listing $p"; failed=1; continue; }
+    for t in $tags; do
+      case $t in *-amd64) arches=amd64 ;; *-arm64) arches=arm64 ;; *) arches='amd64 arm64' ;; esac
+      for a in $arches; do
+        if podman --root "$store/root" --runroot "$store/run" pull -q --arch "$a" "ghcr.io/$repo:$t" >/dev/null; then
+          echo "ok $p:$t $a"
+        else
+          echo "FAIL $p:$t $a"; failed=1
+        fi
+      done
+    done
+  done
+  podman unshare rm -rf "$store"
+  echo "failed=$failed"
+)
+```

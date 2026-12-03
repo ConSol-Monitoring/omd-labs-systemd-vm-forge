@@ -1,0 +1,59 @@
+name: Registry cleanup
+# Deletes untagged image versions that nothing tagged references and that are at
+# least 7 days old. A manual run only reports unless delete is ticked.
+on:
+  workflow_dispatch:
+    inputs:
+      delete:
+        description: 'Delete the listed versions (unticked: dry run)'
+        type: boolean
+        required: false
+        default: false
+# One job per package family, each inside the queue of the publications it
+# would otherwise race: between a by-digest push and its index, fresh images
+# look like garbage.
+jobs:
+  omd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: omd-labs-publication
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Clean up the OMD images
+        env:
+          DELETE: ${{ inputs.delete }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mode=()
+          if [ "$DELETE" = true ]; then mode=(--delete); fi
+          python3 .github/scripts/registry-cleanup.py --family omd "${mode[@]}"
+  base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: omd-labs-base-publication
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Clean up the base images
+        env:
+          DELETE: ${{ inputs.delete }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mode=()
+          if [ "$DELETE" = true ]; then mode=(--delete); fi
+          python3 .github/scripts/registry-cleanup.py --family base "${mode[@]}"

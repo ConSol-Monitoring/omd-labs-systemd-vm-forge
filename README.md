@@ -879,7 +879,40 @@ The OMD image is built from the base stage in the same checkout; refreshing a
 published base does not change existing OMD images. Branch and pull-request
 builds do not publish or run the runtime verification suite.
 
-See the [publication rollout checklist](verify/publication-rollout.md) for live verification and registry cleanup.
+#### Registry cleanup
+
+Rebuilding a version, or a failed run, leaves untagged image versions behind.
+The `registry-cleanup.yml` workflow deletes a version only if it is untagged,
+nothing tagged or younger references it, and it is at least 7 days old. Most
+untagged versions are the amd64 and arm64 images of tagged releases and stay.
+It handles only the four packages named above. If anything in a package looks
+unexpected (a failed request, an attestation, an incomplete index), nothing
+(further) is deleted there and the run fails.
+
+A manual run only reports; read the report in the run summary before deleting:
+
+```bash
+gh workflow run registry-cleanup.yml
+```
+
+The same run with deletion, from the `master` branch only:
+
+```bash
+gh workflow run registry-cleanup.yml -f delete=true
+```
+
+- **Pinned digests:** a superseded build can be deleted once it is 7 days old,
+  even if it lost its channel tag just now. Pin a dated, release or base tag.
+- **Queues:** cleanup waits for publications of the same family and they wait
+  for it. A request cancelled because a queue is full must be dispatched again.
+- **Do not re-tag untagged digests by hand while a cleanup deletes.** The
+  registry has no conditional delete, so a reference created from outside the
+  queues in that moment can end up broken until the version is restored.
+- **Restore** is possible for 30 days: open the package on GitHub, then
+  "Package settings", "View and manage all versions", select the "Deleted" view
+  and choose "Restore". Restore a deleted index together with its two images.
+
+See the [publication rollout checklist](verify/publication-rollout.md) for live verification.
 
 Runtime scenarios and [runner guidance](verify/README.md) live in [verify/](verify/),
 with executed results and limitations in [verify/results.md](verify/results.md). The documented
